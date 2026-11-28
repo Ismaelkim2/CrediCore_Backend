@@ -14,6 +14,8 @@ public record TenantResidentResponse(
         String address,
         String emergencyContactName,
         String emergencyContactPhone,
+        String property,
+        String Unit,
         String notes,
         TenantResident.TenantStatus status,
         String imageUrl,

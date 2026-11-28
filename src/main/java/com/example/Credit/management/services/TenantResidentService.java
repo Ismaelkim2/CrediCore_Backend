@@ -763,6 +763,8 @@ public class TenantResidentService {
                 tenant.getAddress(),
                 tenant.getEmergencyContactName(),
                 tenant.getEmergencyContactPhone(),
+                tenant.getProperty(),
+                tenant.getUnit(),
                 tenant.getNotes(),
                 tenant.getStatus(),
                 tenant.getImageUrl(),

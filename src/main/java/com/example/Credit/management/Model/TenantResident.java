@@ -78,6 +78,12 @@ public class TenantResident {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "property", nullable = false, updatable = false)
+    private String property;
+
+    @Column(name = "unit", nullable = false, updatable = false)
+    private String unit;
+
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
