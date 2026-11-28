@@ -80,4 +80,10 @@ public interface TenantLeaseRepository
         from TenantLease l
         """)
     long countAllLeases();
+
+    // Retrieve all leases belonging to one tenant within the authenticated owner's portfolio.
+    List<TenantLease> findByTenant_IdAndOwner_IdOrderByCreatedAtDesc(
+            Long tenantId,
+            Long ownerId
+    );
 }

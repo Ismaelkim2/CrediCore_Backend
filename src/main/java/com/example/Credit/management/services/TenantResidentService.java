@@ -1,11 +1,16 @@
 
 package com.example.Credit.management.services;
 
+import com.example.Credit.management.DTO.TenantLeaseAssignmentResponse;
 import com.example.Credit.management.DTO.TenantRecipientResponse;
 import com.example.Credit.management.DTO.TenantResidentRequest;
 import com.example.Credit.management.DTO.TenantResidentResponse;
+
+import com.example.Credit.management.Model.TenantLease;
 import com.example.Credit.management.Model.TenantResident;
 import com.example.Credit.management.Model.User;
+
+import com.example.Credit.management.Repository.TenantLeaseRepository;
 import com.example.Credit.management.Repository.TenantResidentRepository;
 import com.example.Credit.management.Repository.UserRepository;
 
@@ -24,8 +29,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -37,6 +44,7 @@ public class TenantResidentService {
     private final TenantResidentRepository tenantResidentRepository;
     private final UserRepository userRepository;
     private final TenantResidentImageStorageService imageStorageService;
+    private final TenantLeaseRepository tenantLeaseRepository;
 
     // =========================================================
     // VALIDATION CONSTANTS
@@ -62,29 +70,18 @@ public class TenantResidentService {
      * Supports Unicode letters, spaces, apostrophes and hyphens.
      */
     private static final Pattern FULL_NAME =
-            Pattern.compile(
-                    "^[\\p{L}]+(?:[ '\\-’][\\p{L}]+)+$"
-            );
+            Pattern.compile("^[\\p{L}]+(?:[ '\\-’][\\p{L}]+)+$");
 
     /**
      * Kenyan mobile numbers:
-     *
-     * Local:
-     * 0712345678
-     * 0112345678
-     *
-     * International:
-     * +254712345678
-     * +254112345678
+     * Local: 0712345678 or 0112345678
+     * International: +254712345678 or +254112345678
      */
     private static final Pattern KENYAN_PHONE =
-            Pattern.compile(
-                    "^(?:0[17][0-9]{8}|\\+254[17][0-9]{8})$"
-            );
+            Pattern.compile("^(?:0[17][0-9]{8}|\\+254[17][0-9]{8})$");
 
     /**
      * Basic email structure.
-     * Additional checks are performed in validateEmail().
      */
     private static final Pattern EMAIL_PATTERN =
             Pattern.compile(
@@ -109,11 +106,13 @@ public class TenantResidentService {
     public TenantResidentService(
             TenantResidentRepository tenantResidentRepository,
             UserRepository userRepository,
-            TenantResidentImageStorageService imageStorageService) {
+            TenantResidentImageStorageService imageStorageService,
+            TenantLeaseRepository tenantLeaseRepository) {
 
         this.tenantResidentRepository = tenantResidentRepository;
         this.userRepository = userRepository;
         this.imageStorageService = imageStorageService;
+        this.tenantLeaseRepository = tenantLeaseRepository;
     }
 
     // =========================================================
@@ -124,11 +123,7 @@ public class TenantResidentService {
             TenantResidentRequest request,
             String authenticatedEmail) {
 
-        return create(
-                request,
-                null,
-                authenticatedEmail
-        );
+        return create(request, null, authenticatedEmail);
     }
 
     // =========================================================
@@ -142,14 +137,9 @@ public class TenantResidentService {
 
         User owner = getAuthenticatedOwner(authenticatedEmail);
 
-        // Always validate on the backend.
         NormalizedInput input = normalizeAndValidate(request);
 
-        // Prevent duplicate identification records.
-        validateNewIdentification(
-                owner.getId(),
-                input
-        );
+        validateNewIdentification(owner.getId(), input);
 
         TenantResident tenant = new TenantResident();
 
@@ -158,18 +148,16 @@ public class TenantResidentService {
         tenant.setOwner(owner);
         tenant.setStatus(TenantResident.TenantStatus.ACTIVE);
 
-        String newImageUrl = null;
-
         try {
 
             // Photograph remains optional.
             if (image != null && !image.isEmpty()) {
 
-                newImageUrl = imageStorageService.store(image);
+                String newImageUrl = imageStorageService.store(image);
 
                 tenant.setImageUrl(newImageUrl);
 
-                // Clean up uploaded image if transaction rolls back.
+                // Delete uploaded image if the database transaction rolls back.
                 scheduleDeleteIfTransactionRollsBack(newImageUrl);
             }
 
@@ -202,10 +190,41 @@ public class TenantResidentService {
 
         User owner = getAuthenticatedOwner(authenticatedEmail);
 
-        return tenantResidentRepository
-                .findByOwner_IdOrderByCreatedAtDesc(owner.getId())
-                .stream()
-                .map(this::toResponse)
+        // Load this owner's tenants.
+        List<TenantResident> tenants =
+                tenantResidentRepository
+                        .findByOwner_IdOrderByCreatedAtDesc(owner.getId());
+
+        // Load this owner's leases once.
+        // This avoids executing a separate lease query for every tenant.
+        List<TenantLease> leases =
+                tenantLeaseRepository
+                        .findByOwner_IdOrderByCreatedAtDesc(owner.getId());
+
+        // Group lease assignments by tenant ID.
+        Map<Long, List<TenantLeaseAssignmentResponse>> assignmentsByTenant =
+                leases.stream()
+                        .filter(lease ->
+                                lease.getTenant() != null
+                                        && lease.getTenant().getId() != null
+                        )
+                        .collect(Collectors.groupingBy(
+                                lease -> lease.getTenant().getId(),
+                                Collectors.mapping(
+                                        this::toAssignmentResponse,
+                                        Collectors.toList()
+                                )
+                        ));
+
+        // Return every tenant together with their property/unit assignments.
+        return tenants.stream()
+                .map(tenant -> toResponse(
+                        tenant,
+                        assignmentsByTenant.getOrDefault(
+                                tenant.getId(),
+                                List.of()
+                        )
+                ))
                 .toList();
     }
 
@@ -259,7 +278,6 @@ public class TenantResidentService {
         TenantResident tenant =
                 findOwnedTenant(tenantId, owner.getId());
 
-        // Revalidate all submitted fields during editing.
         NormalizedInput input = normalizeAndValidate(request);
 
         validateUpdatedIdentification(
@@ -283,7 +301,7 @@ public class TenantResidentService {
 
                 tenant.setImageUrl(newImageUrl);
 
-                // Delete new upload if database transaction rolls back.
+                // Delete new upload if the database transaction rolls back.
                 scheduleDeleteIfTransactionRollsBack(newImageUrl);
             }
 
@@ -295,9 +313,7 @@ public class TenantResidentService {
                     && previousImageUrl != null
                     && !previousImageUrl.equals(newImageUrl)) {
 
-                scheduleDeleteAfterTransactionCommits(
-                        previousImageUrl
-                );
+                scheduleDeleteAfterTransactionCommits(previousImageUrl);
             }
 
             return toResponse(saved);
@@ -412,10 +428,7 @@ public class TenantResidentService {
             );
         }
 
-        // =====================================================
-        // IDENTIFICATION TYPE
-        // =====================================================
-
+        // Identification type
         if (request.identificationType() == null) {
 
             throw new ResponseStatusException(
@@ -424,24 +437,15 @@ public class TenantResidentService {
             );
         }
 
-        // =====================================================
-        // TENANT FULL NAME
-        // =====================================================
-
+        // Tenant full name
         String fullName = requiredText(
                 request.fullName(),
                 "Tenant full name"
         ).replaceAll("\\s+", " ");
 
-        validateFullName(
-                fullName,
-                "Tenant full name"
-        );
+        validateFullName(fullName, "Tenant full name");
 
-        // =====================================================
-        // IDENTIFICATION NUMBER
-        // =====================================================
-
+        // Identification number
         String identificationNumber = requiredText(
                 request.identificationNumber(),
                 "Identification number"
@@ -482,25 +486,16 @@ public class TenantResidentService {
             );
         }
 
-        // =====================================================
-        // TENANT PHONE NUMBER
-        // =====================================================
-
+        // Tenant phone number
         String phoneNumber = normalizeKenyanPhone(
                 request.phoneNumber(),
                 "Tenant phone number"
         );
 
-        // =====================================================
-        // TENANT EMAIL ADDRESS
-        // =====================================================
-
+        // Tenant email address
         String email = validateEmail(request.email());
 
-        // =====================================================
-        // EMERGENCY CONTACT NAME
-        // =====================================================
-
+        // Emergency contact name
         String emergencyContactName = requiredText(
                 request.emergencyContactName(),
                 "Emergency contact name"
@@ -511,19 +506,13 @@ public class TenantResidentService {
                 "Emergency contact name"
         );
 
-        // =====================================================
-        // EMERGENCY CONTACT PHONE
-        // =====================================================
-
+        // Emergency contact phone
         String emergencyContactPhone = normalizeKenyanPhone(
                 request.emergencyContactPhone(),
                 "Emergency contact phone number"
         );
 
-        // =====================================================
-        // ADDRESS
-        // =====================================================
-
+        // Address
         String address = optionalText(request.address());
 
         if (address != null
@@ -535,10 +524,7 @@ public class TenantResidentService {
             );
         }
 
-        // =====================================================
-        // NOTES
-        // =====================================================
-
+        // Notes
         String notes = optionalText(request.notes());
 
         if (notes != null
@@ -595,8 +581,8 @@ public class TenantResidentService {
         String phone = requiredText(value, fieldName);
 
         /*
-         * Reject letters and other invalid characters.
-         * Only digits, spaces, hyphens and a leading + are accepted.
+         * Only digits, spaces, hyphens and an optional leading +
+         * are accepted.
          */
         if (!phone.matches("^[+]?[0-9\\s-]+$")) {
 
@@ -611,7 +597,7 @@ public class TenantResidentService {
         // Remove formatting characters.
         phone = phone.replaceAll("[\\s-]", "");
 
-        // Convert local Kenyan mobile number into international format.
+        // Convert local Kenyan mobile number to international format.
         if (phone.startsWith("0")) {
 
             phone = "+254" + phone.substring(1);
@@ -747,11 +733,43 @@ public class TenantResidentService {
     }
 
     // =========================================================
-    // TENANT ENTITY TO RESPONSE DTO
+    // MAP TENANT TO RESPONSE
     // =========================================================
 
     private TenantResidentResponse toResponse(
             TenantResident tenant) {
+
+        if (tenant.getOwner() == null
+                || tenant.getOwner().getId() == null) {
+
+            throw new IllegalStateException(
+                    "Tenant is missing its owner relationship."
+            );
+        }
+
+        Long ownerId = tenant.getOwner().getId();
+
+        // Load assignments belonging to this tenant and owner only.
+        List<TenantLeaseAssignmentResponse> assignments =
+                tenantLeaseRepository
+                        .findByTenant_IdAndOwner_IdOrderByCreatedAtDesc(
+                                tenant.getId(),
+                                ownerId
+                        )
+                        .stream()
+                        .map(this::toAssignmentResponse)
+                        .toList();
+
+        return toResponse(tenant, assignments);
+    }
+
+    // =========================================================
+    // MAP TENANT TO RESPONSE WITH PRELOADED ASSIGNMENTS
+    // =========================================================
+
+    private TenantResidentResponse toResponse(
+            TenantResident tenant,
+            List<TenantLeaseAssignmentResponse> assignments) {
 
         return new TenantResidentResponse(
                 tenant.getId(),
@@ -763,13 +781,55 @@ public class TenantResidentService {
                 tenant.getAddress(),
                 tenant.getEmergencyContactName(),
                 tenant.getEmergencyContactPhone(),
-                tenant.getProperty(),
-                tenant.getUnit(),
                 tenant.getNotes(),
                 tenant.getStatus(),
                 tenant.getImageUrl(),
                 tenant.getCreatedAt(),
-                tenant.getUpdatedAt()
+                tenant.getUpdatedAt(),
+                assignments
+        );
+    }
+
+    // =========================================================
+    // MAP LEASE TO PROPERTY AND UNIT ASSIGNMENT RESPONSE
+    // =========================================================
+
+    private TenantLeaseAssignmentResponse toAssignmentResponse(
+            TenantLease lease) {
+
+        if (lease == null
+                || lease.getUnit() == null
+                || lease.getUnit().getProperty() == null) {
+
+            throw new IllegalStateException(
+                    "A tenant lease has an incomplete unit/property relationship. "
+                            + "Check the lease, unit and property records."
+            );
+        }
+
+        var unit = lease.getUnit();
+        var property = unit.getProperty();
+
+        return new TenantLeaseAssignmentResponse(
+                lease.getId(),
+                lease.getLeaseCode(),
+
+                property.getId(),
+                property.getPropertyCode(),
+                property.getName(),
+
+                unit.getId(),
+                unit.getUnitNumber(),
+                unit.getFloor(),
+                unit.getUnitType(),
+
+                lease.getStartDate(),
+                lease.getEndDate(),
+
+                lease.getMonthlyRent(),
+                lease.getDepositAmount(),
+
+                lease.getStatus()
         );
     }
 
@@ -778,25 +838,15 @@ public class TenantResidentService {
     // =========================================================
 
     private record NormalizedInput(
-
             String fullName,
-
             TenantResident.IdentificationType identificationType,
-
             String identificationNumber,
-
             String phoneNumber,
-
             String email,
-
             String address,
-
             String emergencyContactName,
-
             String emergencyContactPhone,
-
             String notes
-
     ) {}
 
     // =========================================================
@@ -810,8 +860,7 @@ public class TenantResidentService {
             return;
         }
 
-        if (!TransactionSynchronizationManager
-                .isSynchronizationActive()) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 
             log.warn(
                     "Transaction synchronization unavailable. "
@@ -851,8 +900,7 @@ public class TenantResidentService {
             return;
         }
 
-        if (!TransactionSynchronizationManager
-                .isSynchronizationActive()) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 
             log.warn(
                     "Transaction synchronization unavailable. "
@@ -917,7 +965,6 @@ public class TenantResidentService {
      *
      * Returns validated IDs in their original order.
      */
-
     @Transactional(readOnly = true)
     public List<Long> validateActiveOwnedTenantIds(
             List<Long> tenantIds,
@@ -1055,14 +1102,10 @@ public class TenantResidentService {
 
                 // Apply search criteria.
                 .filter(tenant -> search.isEmpty()
-                        || containsIgnoreCase(
-                        tenant.fullName(), search)
-                        || containsIgnoreCase(
-                        tenant.phoneNumber(), search)
-                        || containsIgnoreCase(
-                        tenant.email(), search)
-                        || containsIgnoreCase(
-                        tenant.identificationNumber(), search)
+                        || containsIgnoreCase(tenant.fullName(), search)
+                        || containsIgnoreCase(tenant.phoneNumber(), search)
+                        || containsIgnoreCase(tenant.email(), search)
+                        || containsIgnoreCase(tenant.identificationNumber(), search)
                 )
 
                 .limit(50)
