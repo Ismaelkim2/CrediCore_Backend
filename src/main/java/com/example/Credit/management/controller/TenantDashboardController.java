@@ -14,10 +14,14 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 
 @RestController
 @RequestMapping("/api/tenant/dashboard")
 public class TenantDashboardController {
+
+    private static final ZoneId KENYA_ZONE =
+            ZoneId.of("Africa/Nairobi");
 
     private final TenantDashboardService dashboardService;
 
@@ -51,6 +55,8 @@ public class TenantDashboardController {
             );
         }
 
+        LocalDate today = LocalDate.now(KENYA_ZONE);
+
         if (from == null || to == null || from.isAfter(to)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -58,17 +64,10 @@ public class TenantDashboardController {
             );
         }
 
-        if (from.isBefore(LocalDate.now().minusYears(5))) {
+        if (to.isAfter(today)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Dashboard reporting range cannot exceed five years."
-            );
-        }
-
-        if (to.isAfter(LocalDate.now())) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "The reporting end date cannot be in the future."
+                    "The reporting end date cannot be after today in Kenya."
             );
         }
 
