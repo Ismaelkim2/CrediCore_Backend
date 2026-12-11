@@ -184,4 +184,62 @@ public class SendGridEmailService {
         return sendGridApiKey != null
                 && !sendGridApiKey.isBlank();
     }
+
+
+    public void sendTenantInvitationEmail(
+            String toEmail,
+            String tenantName,
+            String invitationUrl
+    ) {
+
+        if (toEmail == null || toEmail.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Tenant email is required."
+            );
+        }
+
+        if (invitationUrl == null ||
+                !invitationUrl.startsWith("https://")) {
+            throw new IllegalArgumentException(
+                    "A valid HTTPS invitation URL is required."
+            );
+        }
+
+        if (!isEmailConfigured()) {
+            throw new IllegalStateException(
+                    "SendGrid is not configured."
+            );
+        }
+
+        String subject = "Complete Your Tenant Registration";
+
+        String body =
+                "Hello " + tenantName + ",\n\n" +
+                        "You have been invited to register as a tenant " +
+                        "on the CrediCore Property Management Platform.\n\n" +
+                        "Please complete your tenant registration using this secure link:\n\n" +
+                        invitationUrl + "\n\n" +
+                        "This invitation expires after 48 hours and can only be used once.\n\n" +
+                        "After submitting your details, your tenant agent will review " +
+                        "and approve your registration.\n\n" +
+                        "If you were not expecting this invitation, please ignore this email.\n\n" +
+                        "Regards,\n" +
+                        "CrediCore Property Management";
+
+        Mail mail = new Mail(
+                new Email(FROM_EMAIL),
+                subject,
+                new Email(toEmail),
+                new Content("text/plain", body)
+        );
+
+        try {
+            sendEmail(mail);
+        } catch (Exception ex) {
+            throw new IllegalStateException(
+                    "Tenant invitation email could not be sent.",
+                    ex
+            );
+        }
+    }
 }

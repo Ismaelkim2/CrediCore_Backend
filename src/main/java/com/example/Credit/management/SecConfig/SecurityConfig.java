@@ -40,7 +40,7 @@ public class SecurityConfig {
 
                 .authorizeHttpRequests(auth -> auth
 
-                        // PUBLIC AUTHENTICATION AND INVITATION ENDPOINTS
+                        // PUBLIC AUTHENTICATION AND STAFF INVITATIONS
                         .requestMatchers(
                                 "/api/auth/login",
                                 "/api/auth/register",
@@ -53,6 +53,17 @@ public class SecurityConfig {
                                 "/ws/**",
                                 "/uploads/**",
                                 "/api/accounts/image/**"
+                        ).permitAll()
+
+                        // PUBLIC TENANT SELF-ONBOARDING
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.GET,
+                                "/api/tenant/onboarding/invitations/validate"
+                        ).permitAll()
+
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.POST,
+                                "/api/tenant/onboarding/register"
                         ).permitAll()
 
                         // ADMIN ONLY
@@ -76,7 +87,7 @@ public class SecurityConfig {
                                 "/api/loans/staff"
                         ).hasAnyRole("ADMIN", "DATA_MANAGER")
 
-                        // TENANT MANAGEMENT
+                        // ALL OTHER TENANT MANAGEMENT ENDPOINTS
                         .requestMatchers("/api/tenant/**")
                         .hasAnyRole("TENANT_AGENT", "ADMIN")
 

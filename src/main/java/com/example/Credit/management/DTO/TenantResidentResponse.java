@@ -1,5 +1,6 @@
 package com.example.Credit.management.DTO;
 
+import com.example.Credit.management.Model.TenantRegistrationStatus;
 import com.example.Credit.management.Model.TenantResident;
 
 import java.time.LocalDateTime;
@@ -21,5 +22,13 @@ public record TenantResidentResponse(
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
 
+        // Registration and approval information
+        TenantRegistrationStatus registrationStatus,
+
+        LocalDateTime approvedAt,
+
+        String rejectionReason,
+
+        // Existing lease/property assignments
         List<TenantLeaseAssignmentResponse> assignments
 ) {}

@@ -1,6 +1,7 @@
 
 package com.example.Credit.management.Repository;
 
+import com.example.Credit.management.Model.TenantRegistrationStatus;
 import com.example.Credit.management.Model.TenantResident;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -57,4 +58,23 @@ public interface TenantResidentRepository
         from TenantResident t
         """)
     long countAllResidents();
+
+
+    List<TenantResident>
+    findByOwner_IdAndRegistrationStatusOrderByCreatedAtDesc(
+            Long ownerId,
+            TenantRegistrationStatus registrationStatus
+    );
+
+    Optional<TenantResident>
+    findByIdAndOwner_IdAndRegistrationStatus(
+            Long id,
+            Long ownerId,
+            TenantRegistrationStatus registrationStatus
+    );
+
+    long countByOwner_IdAndRegistrationStatus(
+            Long ownerId,
+            TenantRegistrationStatus registrationStatus
+    );
 }

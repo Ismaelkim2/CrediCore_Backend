@@ -49,6 +49,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         requestPath.startsWith("/api/auth/invitations/complete") ||
                         requestPath.startsWith("/api/auth/forgot-password") ||
                         requestPath.startsWith("/api/auth/verify-account") ||
+                        // PUBLIC TENANT SELF-ONBOARDING
+                        requestPath.equals("/api/tenant/onboarding/invitations/validate") ||
+                        requestPath.equals("/api/tenant/onboarding/register") ||
                         requestPath.startsWith("/uploads/") ||
                         requestPath.startsWith("/api/accounts/image/")
         ) {

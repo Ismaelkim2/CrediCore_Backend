@@ -119,4 +119,76 @@ public class SmsService {
             // The loan processing method will continue normally.
         }
     }
+
+    /**
+     * Sends a tenant onboarding invitation.
+     *
+     * Unlike ordinary notifications, invitation delivery must report
+     * whether Twilio accepted the message so the caller can record
+     * delivery status and offer manual sharing when necessary.
+     *
+     * @return Twilio message SID when accepted by Twilio.
+     * @throws IllegalStateException when delivery cannot be initiated.
+     */
+    public String sendTenantInvitationSms(
+            String phone,
+            String tenantName,
+            String invitationUrl
+    ) {
+
+        String formattedPhone = normalizePhone(phone);
+
+        if (twilioNumber == null || twilioNumber.trim().isEmpty()) {
+            throw new IllegalStateException(
+                    "Twilio sender number is not configured."
+            );
+        }
+
+        if (tenantName == null || tenantName.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Tenant name is required."
+            );
+        }
+
+        if (invitationUrl == null ||
+                !invitationUrl.startsWith("https://")) {
+            throw new IllegalArgumentException(
+                    "A valid HTTPS invitation URL is required."
+            );
+        }
+
+        String messageText =
+                "Hello " + tenantName.trim() + ",\n\n" +
+                        "You have been invited to register as a tenant. " +
+                        "Please complete your registration using the secure link below:\n\n" +
+                        invitationUrl + "\n\n" +
+                        "This invitation is time-limited and can only be used once.\n\n" +
+                        "If you did not expect this invitation, please ignore this message.";
+
+        try {
+
+            Message message = Message.creator(
+                    new PhoneNumber(formattedPhone),
+                    new PhoneNumber(twilioNumber),
+                    messageText
+            ).create();
+
+            if (message.getSid() == null ||
+                    message.getSid().isBlank()) {
+                throw new IllegalStateException(
+                        "Twilio did not return a message reference."
+                );
+            }
+
+            return message.getSid();
+
+        } catch (Exception ex) {
+
+            throw new IllegalStateException(
+                    "Tenant invitation SMS delivery failed: " +
+                            ex.getMessage(),
+                    ex
+            );
+        }
+    }
 }

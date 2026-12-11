@@ -7,6 +7,7 @@ import com.example.Credit.management.DTO.TenantResidentRequest;
 import com.example.Credit.management.DTO.TenantResidentResponse;
 
 import com.example.Credit.management.Model.TenantLease;
+import com.example.Credit.management.Model.TenantRegistrationStatus;
 import com.example.Credit.management.Model.TenantResident;
 import com.example.Credit.management.Model.User;
 
@@ -26,6 +27,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -147,6 +149,15 @@ public class TenantResidentService {
 
         tenant.setOwner(owner);
         tenant.setStatus(TenantResident.TenantStatus.ACTIVE);
+        tenant.setRegistrationStatus(
+                TenantRegistrationStatus.APPROVED
+        );
+
+        tenant.setApprovedAt(LocalDateTime.now());
+
+        tenant.setApprovedBy(owner);
+
+        tenant.setRejectionReason(null);
 
         try {
 
@@ -786,6 +797,9 @@ public class TenantResidentService {
                 tenant.getImageUrl(),
                 tenant.getCreatedAt(),
                 tenant.getUpdatedAt(),
+                tenant.getRegistrationStatus(),
+                tenant.getApprovedAt(),
+                tenant.getRejectionReason(),
                 assignments
         );
     }
@@ -1130,5 +1144,224 @@ public class TenantResidentService {
 
         return value != null
                 && value.toLowerCase(Locale.ROOT).contains(query);
+    }
+
+
+    // =========================================================
+// PUBLIC SELF-REGISTRATION THROUGH A VALID INVITATION
+// =========================================================
+
+    public TenantResidentResponse createPendingFromInvitation(
+            TenantResidentRequest request,
+            com.example.Credit.management.Model.TenantOnboardingInvitation invitation
+    ) {
+
+        if (invitation == null ||
+                invitation.getOwner() == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid tenant invitation."
+            );
+        }
+
+        NormalizedInput input = normalizeAndValidate(request);
+
+        // Verify that the person registering owns the invited contact.
+        switch (invitation.getChannel()) {
+
+            case EMAIL -> {
+
+                String invitedEmail = invitation.getIntendedEmail();
+
+                if (invitedEmail == null ||
+                        input.email() == null ||
+                        !invitedEmail.equalsIgnoreCase(input.email())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "The email address must match the invitation recipient."
+                    );
+                }
+            }
+
+            case SMS -> {
+
+                String invitedPhone = normalizeKenyanPhone(
+                        invitation.getIntendedPhone(),
+                        "Invitation phone number"
+                );
+
+                if (!invitedPhone.equals(input.phoneNumber())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "The phone number must match the invitation recipient."
+                    );
+                }
+            }
+
+            default -> throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unsupported invitation channel."
+            );
+        }
+
+        User owner = invitation.getOwner();
+
+        validateNewIdentification(owner.getId(), input);
+
+        TenantResident tenant = new TenantResident();
+
+        applyInput(tenant, input);
+
+        tenant.setOwner(owner);
+
+        // Self-registered tenants cannot operate before approval.
+        tenant.setStatus(TenantResident.TenantStatus.INACTIVE);
+
+        tenant.setRegistrationStatus(
+                com.example.Credit.management.Model.TenantRegistrationStatus
+                        .PENDING_APPROVAL
+        );
+
+        tenant.setApprovedAt(null);
+        tenant.setApprovedBy(null);
+        tenant.setRejectionReason(null);
+
+        try {
+
+            TenantResident saved =
+                    tenantResidentRepository.saveAndFlush(tenant);
+
+            return toResponse(saved, List.of());
+
+        } catch (DataIntegrityViolationException ex) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A tenant with these identification details already exists in this portfolio."
+            );
+        }
+    }
+
+
+// =========================================================
+// GET PENDING TENANT REGISTRATIONS
+// =========================================================
+
+    @Transactional(readOnly = true)
+    public List<TenantResidentResponse> getPendingRegistrations(
+            String authenticatedEmail
+    ) {
+
+        User owner = getAuthenticatedOwner(authenticatedEmail);
+
+        return tenantResidentRepository
+                .findByOwner_IdAndRegistrationStatusOrderByCreatedAtDesc(
+                        owner.getId(),
+                        com.example.Credit.management.Model.TenantRegistrationStatus
+                                .PENDING_APPROVAL
+                )
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+
+// =========================================================
+// APPROVE SELF-REGISTERED TENANT
+// =========================================================
+
+    public TenantResidentResponse approveRegistration(
+            Long tenantId,
+            String authenticatedEmail
+    ) {
+
+        User owner = getAuthenticatedOwner(authenticatedEmail);
+
+        TenantResident tenant = tenantResidentRepository
+                .findByIdAndOwner_IdAndRegistrationStatus(
+                        tenantId,
+                        owner.getId(),
+                        com.example.Credit.management.Model.TenantRegistrationStatus
+                                .PENDING_APPROVAL
+                )
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Pending tenant registration was not found."
+                ));
+
+        tenant.setRegistrationStatus(
+                com.example.Credit.management.Model.TenantRegistrationStatus
+                        .APPROVED
+        );
+
+        tenant.setStatus(TenantResident.TenantStatus.ACTIVE);
+        tenant.setApprovedAt(java.time.LocalDateTime.now());
+        tenant.setApprovedBy(owner);
+        tenant.setRejectionReason(null);
+
+        return toResponse(
+                tenantResidentRepository.saveAndFlush(tenant)
+        );
+    }
+
+
+// =========================================================
+// REJECT SELF-REGISTERED TENANT
+// =========================================================
+
+    public TenantResidentResponse rejectRegistration(
+            Long tenantId,
+            String reason,
+            String authenticatedEmail
+    ) {
+
+        User owner = getAuthenticatedOwner(authenticatedEmail);
+
+        if (reason == null || reason.isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A rejection reason is required."
+            );
+        }
+
+        reason = reason.trim();
+
+        if (reason.length() > 500) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Rejection reason cannot exceed 500 characters."
+            );
+        }
+
+        TenantResident tenant = tenantResidentRepository
+                .findByIdAndOwner_IdAndRegistrationStatus(
+                        tenantId,
+                        owner.getId(),
+                        com.example.Credit.management.Model.TenantRegistrationStatus
+                                .PENDING_APPROVAL
+                )
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Pending tenant registration was not found."
+                ));
+
+        tenant.setRegistrationStatus(
+                com.example.Credit.management.Model.TenantRegistrationStatus
+                        .REJECTED
+        );
+
+        tenant.setStatus(TenantResident.TenantStatus.INACTIVE);
+        tenant.setApprovedAt(null);
+        tenant.setApprovedBy(null);
+        tenant.setRejectionReason(reason);
+
+        return toResponse(
+                tenantResidentRepository.saveAndFlush(tenant)
+        );
     }
 }

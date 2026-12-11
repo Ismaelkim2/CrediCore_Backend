@@ -102,4 +102,23 @@ public class TenantResident {
         ACTIVE,
         INACTIVE
     }
+
+    @Enumerated(EnumType.STRING)
+    @Column(
+            name = "registration_status",
+            nullable = false,
+            length = 30
+    )
+    private TenantRegistrationStatus registrationStatus =
+            TenantRegistrationStatus.APPROVED;
+
+    @Column(name = "approved_at")
+    private LocalDateTime approvedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "approved_by")
+    private User approvedBy;
+
+    @Column(name = "rejection_reason", length = 500)
+    private String rejectionReason;
 }
