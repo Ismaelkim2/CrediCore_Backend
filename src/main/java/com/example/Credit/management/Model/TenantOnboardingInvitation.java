@@ -76,6 +76,9 @@ public class TenantOnboardingInvitation {
     )
     private String tokenHash;
 
+    @Column(name = "encrypted_token", length = 512)
+    private String encryptedToken;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private DeliveryChannel channel;

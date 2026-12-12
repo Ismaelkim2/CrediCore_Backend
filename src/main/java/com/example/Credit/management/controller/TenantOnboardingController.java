@@ -186,6 +186,45 @@ public class TenantOnboardingController {
         );
     }
 
+    // =========================================================
+// AGENT: RESEND EXISTING INVITATION
+// Sends the same invitation link again.
+// =========================================================
+
+    @PostMapping("/invitations/{invitationId}/resend")
+    public ResponseEntity<TenantInvitationResponse> resendInvitation(
+            @PathVariable Long invitationId,
+            Principal principal
+    ) {
+
+        return ResponseEntity.ok(
+                onboardingService.resendInvitation(
+                        invitationId,
+                        principal.getName()
+                )
+        );
+    }
+
+
+// =========================================================
+// AGENT: REGENERATE INVITATION
+// Invalidates the old token and creates a fresh link.
+// =========================================================
+
+    @PostMapping("/invitations/{invitationId}/regenerate")
+    public ResponseEntity<TenantInvitationResponse> regenerateInvitation(
+            @PathVariable Long invitationId,
+            Principal principal
+    ) {
+
+        return ResponseEntity.ok(
+                onboardingService.regenerateInvitation(
+                        invitationId,
+                        principal.getName()
+                )
+        );
+    }
+
 
     // =========================================================
     // AGENT: REVOKE INVITATION
