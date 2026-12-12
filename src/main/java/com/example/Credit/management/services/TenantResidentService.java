@@ -1150,14 +1150,31 @@ public class TenantResidentService {
     // =========================================================
 // PUBLIC SELF-REGISTRATION THROUGH A VALID INVITATION
 // =========================================================
+// =========================================================
+// PUBLIC SELF-REGISTRATION THROUGH A VALID INVITATION
+// WITHOUT PHOTOGRAPH
+// =========================================================
 
     public TenantResidentResponse createPendingFromInvitation(
             TenantResidentRequest request,
             com.example.Credit.management.Model.TenantOnboardingInvitation invitation
     ) {
+        return createPendingFromInvitation(request, invitation, null);
+    }
 
-        if (invitation == null ||
-                invitation.getOwner() == null) {
+
+// =========================================================
+// PUBLIC SELF-REGISTRATION THROUGH A VALID INVITATION
+// WITH OPTIONAL PHOTOGRAPH
+// =========================================================
+
+    public TenantResidentResponse createPendingFromInvitation(
+            TenantResidentRequest request,
+            com.example.Credit.management.Model.TenantOnboardingInvitation invitation,
+            MultipartFile image
+    ) {
+
+        if (invitation == null || invitation.getOwner() == null) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -1221,8 +1238,7 @@ public class TenantResidentService {
         tenant.setStatus(TenantResident.TenantStatus.INACTIVE);
 
         tenant.setRegistrationStatus(
-                com.example.Credit.management.Model.TenantRegistrationStatus
-                        .PENDING_APPROVAL
+                TenantRegistrationStatus.PENDING_APPROVAL
         );
 
         tenant.setApprovedAt(null);
@@ -1230,6 +1246,19 @@ public class TenantResidentService {
         tenant.setRejectionReason(null);
 
         try {
+
+            // Upload the optional photograph using the existing
+            // tenant image storage service.
+            if (image != null && !image.isEmpty()) {
+
+                String imageUrl = imageStorageService.store(image);
+
+                tenant.setImageUrl(imageUrl);
+
+                // Remove the uploaded image if the database
+                // transaction subsequently rolls back.
+                scheduleDeleteIfTransactionRollsBack(imageUrl);
+            }
 
             TenantResident saved =
                     tenantResidentRepository.saveAndFlush(tenant);

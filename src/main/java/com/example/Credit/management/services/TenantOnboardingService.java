@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
@@ -337,7 +338,8 @@ public class TenantOnboardingService {
     @Transactional
     public TenantResidentResponse registerTenant(
             String token,
-            TenantResidentRequest request
+            TenantResidentRequest request,
+            MultipartFile image
     ) {
 
         if (token == null || token.isBlank()) {
@@ -377,7 +379,8 @@ public class TenantOnboardingService {
         TenantResidentResponse registered =
                 tenantResidentService.createPendingFromInvitation(
                         request,
-                        invitation
+                        invitation,
+                        image
                 );
 
         invitation.setStatus(TenantInvitationStatus.COMPLETED);
@@ -597,5 +600,13 @@ public class TenantOnboardingService {
                 invitation.getCreatedAt(),
                 invitation.getDeliveryError()
         );
+    }
+
+    @Transactional
+    public TenantResidentResponse registerTenant(
+            String token,
+            TenantResidentRequest request
+    ) {
+        return registerTenant(token, request, null);
     }
 }

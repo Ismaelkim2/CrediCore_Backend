@@ -7,8 +7,11 @@ import com.example.Credit.management.services.TenantOnboardingService;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.security.Principal;
 import java.util.List;
@@ -42,6 +45,7 @@ public class TenantOnboardingController {
                 ));
     }
 
+
     // =========================================================
     // AGENT: LIST INVITATIONS
     // =========================================================
@@ -58,6 +62,7 @@ public class TenantOnboardingController {
         );
     }
 
+
     // =========================================================
     // PUBLIC: VALIDATE INVITATION
     // =========================================================
@@ -73,12 +78,17 @@ public class TenantOnboardingController {
         );
     }
 
+
     // =========================================================
-    // PUBLIC: REGISTER TENANT
+    // PUBLIC: REGISTER TENANT - JSON
+    // Preserves compatibility with existing clients.
     // =========================================================
 
-    @PostMapping("/register")
-    public ResponseEntity<TenantResidentResponse> registerTenant(
+    @PostMapping(
+            value = "/register",
+            consumes = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<TenantResidentResponse> registerTenantJson(
             @RequestParam String token,
             @Valid @RequestBody TenantResidentRequest request
     ) {
@@ -89,6 +99,35 @@ public class TenantOnboardingController {
                         request
                 ));
     }
+
+
+    // =========================================================
+    // PUBLIC: REGISTER TENANT - MULTIPART
+    // Supports optional profile photograph.
+    // =========================================================
+
+    @PostMapping(
+            value = "/register",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<TenantResidentResponse> registerTenantWithImage(
+            @RequestParam String token,
+
+            @Valid @RequestPart("request")
+            TenantResidentRequest request,
+
+            @RequestPart(value = "image", required = false)
+            MultipartFile image
+    ) {
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(onboardingService.registerTenant(
+                        token,
+                        request,
+                        image
+                ));
+    }
+
 
     // =========================================================
     // AGENT: GET PENDING REGISTRATIONS
@@ -107,6 +146,7 @@ public class TenantOnboardingController {
         );
     }
 
+
     // =========================================================
     // AGENT: APPROVE REGISTRATION
     // =========================================================
@@ -124,6 +164,7 @@ public class TenantOnboardingController {
                 )
         );
     }
+
 
     // =========================================================
     // AGENT: REJECT REGISTRATION
@@ -144,6 +185,7 @@ public class TenantOnboardingController {
                 )
         );
     }
+
 
     // =========================================================
     // AGENT: REVOKE INVITATION
