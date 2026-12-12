@@ -1,4 +1,6 @@
+
 package com.example.Credit.management.Model;
+
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -37,10 +39,15 @@ public class TenantOnboardingInvitation {
     }
 
     public enum DeliveryStatus {
+        EMAIL_PENDING,
+        SMS_PENDING,
+
         EMAIL_SENT,
         SMS_SENT,
+
         EMAIL_FAILED,
         SMS_FAILED,
+
         MANUAL_SHARE
     }
 
@@ -61,7 +68,12 @@ public class TenantOnboardingInvitation {
     @Column(name = "tenant_name", length = 160)
     private String tenantName;
 
-    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    @Column(
+            name = "token_hash",
+            nullable = false,
+            unique = true,
+            length = 64
+    )
     private String tokenHash;
 
     @Enumerated(EnumType.STRING)
@@ -92,8 +104,37 @@ public class TenantOnboardingInvitation {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    /**
+     * Ensure every invitation has a valid initial delivery status
+     * before Hibernate attempts to persist it.
+     */
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
+
+        if (status == null) {
+            status = TenantInvitationStatus.PENDING;
+        }
+
+        if (deliveryStatus == null && channel != null) {
+
+            switch (channel) {
+
+                case EMAIL:
+                    deliveryStatus = DeliveryStatus.EMAIL_PENDING;
+                    break;
+
+                case SMS:
+                    deliveryStatus = DeliveryStatus.SMS_PENDING;
+                    break;
+
+                case MANUAL:
+                    deliveryStatus = DeliveryStatus.MANUAL_SHARE;
+                    break;
+            }
+        }
     }
 }

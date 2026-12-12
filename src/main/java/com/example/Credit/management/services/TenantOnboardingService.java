@@ -54,6 +54,7 @@ public class TenantOnboardingService {
     // CREATE AND SEND INVITATION
     // =========================================================
 
+
     @Transactional
     public TenantInvitationResponse createInvitation(
             TenantInvitationRequest request,
@@ -91,9 +92,15 @@ public class TenantOnboardingService {
         TenantOnboardingInvitation.DeliveryChannel channel;
 
         try {
+            if (request.channel() == null ||
+                    request.channel().isBlank()) {
+                throw new IllegalArgumentException("Missing channel");
+            }
+
             channel = TenantOnboardingInvitation.DeliveryChannel.valueOf(
                     request.channel().trim().toUpperCase(Locale.ROOT)
             );
+
         } catch (Exception ex) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -132,7 +139,10 @@ public class TenantOnboardingService {
             );
         }
 
-        // Generate a cryptographically secure bearer token.
+        // =====================================================
+        // 1. GENERATE SECURE INVITATION TOKEN
+        // =====================================================
+
         String rawToken = generateSecureToken();
         String tokenHash = hashToken(rawToken);
 
@@ -150,15 +160,39 @@ public class TenantOnboardingService {
         invitation.setStatus(TenantInvitationStatus.PENDING);
         invitation.setExpiresAt(now.plusHours(48));
 
+        // =====================================================
+        // 2. INITIALIZE DELIVERY STATUS BEFORE FIRST SAVE
+        // =====================================================
+
+        if (channel == TenantOnboardingInvitation.DeliveryChannel.EMAIL) {
+
+            invitation.setDeliveryStatus(
+                    TenantOnboardingInvitation.DeliveryStatus.EMAIL_PENDING
+            );
+
+        } else {
+
+            invitation.setDeliveryStatus(
+                    TenantOnboardingInvitation.DeliveryStatus.SMS_PENDING
+            );
+        }
+
         // Persist invitation before attempting external delivery.
         invitationRepository.saveAndFlush(invitation);
 
+        // Generate the URL using the RAW token.
+        // The database stores only its SHA-256 hash.
         String invitationUrl = buildInvitationUrl(rawToken);
+
+        // =====================================================
+        // 3. ATTEMPT AUTOMATIC EMAIL / SMS DELIVERY
+        // =====================================================
+
+        boolean deliverySuccessful = false;
 
         try {
 
-            if (channel ==
-                    TenantOnboardingInvitation.DeliveryChannel.EMAIL) {
+            if (channel == TenantOnboardingInvitation.DeliveryChannel.EMAIL) {
 
                 sendGridEmailService.sendTenantInvitationEmail(
                         email,
@@ -186,28 +220,54 @@ public class TenantOnboardingService {
             }
 
             invitation.setDeliveryError(null);
+            deliverySuccessful = true;
 
         } catch (Exception ex) {
 
-            // Invitation remains valid for manual sharing.
-            invitation.setDeliveryStatus(
-                    channel ==
-                            TenantOnboardingInvitation.DeliveryChannel.EMAIL
-                            ? TenantOnboardingInvitation.DeliveryStatus.EMAIL_FAILED
-                            : TenantOnboardingInvitation.DeliveryStatus.SMS_FAILED
-            );
+            // =================================================
+            // 4. AUTOMATIC DELIVERY FAILED
+            // Keep invitation valid for manual sharing.
+            // =================================================
+
+            if (channel == TenantOnboardingInvitation.DeliveryChannel.EMAIL) {
+
+                invitation.setDeliveryStatus(
+                        TenantOnboardingInvitation.DeliveryStatus.EMAIL_FAILED
+                );
+
+            } else {
+
+                invitation.setDeliveryStatus(
+                        TenantOnboardingInvitation.DeliveryStatus.SMS_FAILED
+                );
+            }
 
             invitation.setDeliveryError(
                     safeError(ex.getMessage())
             );
+
+            // IMPORTANT:
+            // Do not expire, revoke or delete the invitation.
+            // Its original invitation URL remains valid.
         }
+
+        // =====================================================
+        // 5. SAVE DELIVERY RESULT
+        // =====================================================
 
         TenantOnboardingInvitation saved =
                 invitationRepository.saveAndFlush(invitation);
 
-        // The raw token is returned only to the authenticated agent.
-        return toInvitationResponse(saved, invitationUrl);
+        // =====================================================
+        // 6. RETURN LINK EVEN IF EMAIL / SMS FAILED
+        // =====================================================
+
+        return toInvitationResponse(
+                saved,
+                invitationUrl
+        );
     }
+
 
     // =========================================================
     // LIST INVITATIONS
