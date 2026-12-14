@@ -364,4 +364,31 @@ public class SendGridEmailService {
         System.out.println("============================================");
     }
 
+
+    public void testSendGridAuthentication() throws IOException {
+
+        String apiKey = sendGridApiKey == null
+                ? ""
+                : sendGridApiKey.trim();
+
+        if (apiKey.isBlank()) {
+            throw new IllegalStateException("SendGrid key is empty");
+        }
+
+        SendGrid sendGrid = new SendGrid(apiKey);
+
+        Request request = new Request();
+        request.setMethod(Method.GET);
+        request.setEndpoint("scopes");
+
+        Response response = sendGrid.api(request);
+
+        System.out.println("SENDGRID SCOPES TEST STATUS: "
+                + response.getStatusCode());
+
+        System.out.println("SENDGRID SCOPES TEST RESPONSE: "
+                + response.getBody());
+    }
+
+
 }
