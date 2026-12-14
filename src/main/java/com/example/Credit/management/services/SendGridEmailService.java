@@ -156,17 +156,18 @@ public class SendGridEmailService {
 
         Response response = sendGrid.api(request);
 
-        if (response == null
-                || response.getStatusCode() < 200
-                || response.getStatusCode() >= 300) {
+        if (response == null) {
+            throw new IOException("SendGrid returned no response.");
+        }
 
-            int statusCode = response == null
-                    ? -1
-                    : response.getStatusCode();
+        if (response.getStatusCode() < 200 ||
+                response.getStatusCode() >= 300) {
 
             throw new IOException(
-                    "SendGrid email delivery failed. HTTP status: "
-                            + statusCode
+                    "SendGrid failed. HTTP status: "
+                            + response.getStatusCode()
+                            + ". Response: "
+                            + response.getBody()
             );
         }
 
