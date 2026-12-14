@@ -5,6 +5,7 @@ import com.sendgrid.*;
 import com.sendgrid.helpers.mail.Mail;
 import com.sendgrid.helpers.mail.objects.Content;
 import com.sendgrid.helpers.mail.objects.Email;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -328,4 +329,39 @@ public class SendGridEmailService {
 
         sendEmail(mail);
     }
+
+
+
+    @PostConstruct
+    public void diagnoseSendGridConfiguration() {
+
+        String renderKey = System.getenv("SENDGRID_API_KEY");
+
+        String configuredKey = sendGridApiKey == null
+                ? ""
+                : sendGridApiKey.trim();
+
+        String environmentKey = renderKey == null
+                ? ""
+                : renderKey.trim();
+
+        System.out.println("========== SENDGRID CONFIGURATION ==========");
+        System.out.println("Environment variable present: "
+                + !environmentKey.isBlank());
+
+        System.out.println("Spring property present: "
+                + !configuredKey.isBlank());
+
+        System.out.println("Environment key length: "
+                + environmentKey.length());
+
+        System.out.println("Spring property key length: "
+                + configuredKey.length());
+
+        System.out.println("Spring property matches environment: "
+                + configuredKey.equals(environmentKey));
+
+        System.out.println("============================================");
+    }
+
 }
