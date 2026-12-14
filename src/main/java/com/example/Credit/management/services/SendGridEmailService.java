@@ -140,16 +140,40 @@ public class SendGridEmailService {
 
     /*
      * CENTRAL SENDGRID DELIVERY
-     *
-     * Only reports success when SendGrid returns
-     * a successful HTTP response.
      */
     private void sendEmail(Mail mail) throws IOException {
 
-        SendGrid sendGrid = new SendGrid(sendGridApiKey);
+        // Normalize the injected key.
+        String apiKey = sendGridApiKey == null
+                ? ""
+                : sendGridApiKey.trim();
+
+        // Validate configuration before making the request.
+        if (apiKey.isBlank()) {
+            throw new IllegalStateException(
+                    "SendGrid API key is missing. Check SENDGRID_API_KEY."
+            );
+        }
+
+        if (!apiKey.startsWith("SG.")) {
+            throw new IllegalStateException(
+                    "Invalid SendGrid API key format. "
+                            + "Expected a SendGrid API key."
+            );
+        }
+
+        // Safe diagnostics: never log the actual API key.
+        System.out.println(
+                "CrediCore SendGrid diagnostic: "
+                        + "keyConfigured=true, "
+                        + "keyPrefixValid=true, "
+                        + "keyLength=" + apiKey.length()
+        );
+
+        // Initialize official SendGrid client.
+        SendGrid sendGrid = new SendGrid(apiKey);
 
         Request request = new Request();
-
         request.setMethod(Method.POST);
         request.setEndpoint("mail/send");
         request.setBody(mail.build());
@@ -157,20 +181,16 @@ public class SendGridEmailService {
         Response response = sendGrid.api(request);
 
         if (response == null) {
-            throw new IOException("SendGrid returned no response.");
+            throw new IOException(
+                    "SendGrid returned no response."
+            );
         }
 
-        if (response == null
-                || response.getStatusCode() < 200
-                || response.getStatusCode() >= 300) {
+        int statusCode = response.getStatusCode();
 
-            int statusCode = response == null
-                    ? -1
-                    : response.getStatusCode();
+        if (statusCode < 200 || statusCode >= 300) {
 
-            String responseBody = response == null
-                    ? "No response received from SendGrid."
-                    : response.getBody();
+            String responseBody = response.getBody();
 
             throw new IOException(
                     "SendGrid email delivery failed. HTTP status: "
@@ -181,18 +201,19 @@ public class SendGridEmailService {
         }
 
         System.out.println(
-                "SendGrid accepted email. HTTP status: "
-                        + response.getStatusCode()
+                "CrediCore SendGrid: email accepted. HTTP status: "
+                        + statusCode
         );
     }
 
     /*
-     * Checks whether SendGrid is configured.
+     * CHECK SENDGRID CONFIGURATION
      */
     public boolean isEmailConfigured() {
 
         return sendGridApiKey != null
-                && !sendGridApiKey.isBlank();
+                && !sendGridApiKey.trim().isBlank()
+                && sendGridApiKey.trim().startsWith("SG.");
     }
 
 
