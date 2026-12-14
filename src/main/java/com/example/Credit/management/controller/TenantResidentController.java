@@ -8,8 +8,10 @@ import com.example.Credit.management.Model.TenantResident;
 import com.example.Credit.management.services.TenantResidentService;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -218,6 +220,47 @@ public class TenantResidentController {
 
             @NotNull(message = "Tenant status is required.")
             TenantResident.TenantStatus status
+
+    ) {}
+
+
+    // =========================================================
+// SEND EMAIL TO TENANT
+// POST /api/tenant/residents/{tenantId}/email
+// =========================================================
+
+    @PostMapping("/{tenantId}/email")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void sendTenantEmail(
+
+            @PathVariable Long tenantId,
+
+            @Valid @RequestBody TenantEmailRequest request,
+
+            Principal principal
+    ) {
+
+        tenantResidentService.sendTenantEmail(
+                tenantId,
+                request.subject(),
+                request.message(),
+                authenticatedEmail(principal)
+        );
+    }
+
+// =========================================================
+// TENANT EMAIL REQUEST
+// =========================================================
+
+    public record TenantEmailRequest(
+
+            @NotBlank(message = "Email subject is required.")
+            @Size(max = 180, message = "Subject cannot exceed 180 characters.")
+            String subject,
+
+            @NotBlank(message = "Email message is required.")
+            @Size(max = 5000, message = "Message cannot exceed 5000 characters.")
+            String message
 
     ) {}
 }

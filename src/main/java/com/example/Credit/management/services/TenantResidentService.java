@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.io.IOException;
 
 @Service
 @Transactional
@@ -47,6 +48,7 @@ public class TenantResidentService {
     private final UserRepository userRepository;
     private final TenantResidentImageStorageService imageStorageService;
     private final TenantLeaseRepository tenantLeaseRepository;
+    private final SendGridEmailService sendGridEmailService;
 
     // =========================================================
     // VALIDATION CONSTANTS
@@ -109,12 +111,13 @@ public class TenantResidentService {
             TenantResidentRepository tenantResidentRepository,
             UserRepository userRepository,
             TenantResidentImageStorageService imageStorageService,
-            TenantLeaseRepository tenantLeaseRepository) {
+            TenantLeaseRepository tenantLeaseRepository, SendGridEmailService sendGridEmailService) {
 
         this.tenantResidentRepository = tenantResidentRepository;
         this.userRepository = userRepository;
         this.imageStorageService = imageStorageService;
         this.tenantLeaseRepository = tenantLeaseRepository;
+        this.sendGridEmailService = sendGridEmailService;
     }
 
     // =========================================================
@@ -1392,5 +1395,59 @@ public class TenantResidentService {
         return toResponse(
                 tenantResidentRepository.saveAndFlush(tenant)
         );
+    }
+
+    public void sendTenantEmail(
+            Long tenantId,
+            String subject,
+            String message,
+            String authenticatedEmail
+    ) {
+
+        User owner = getAuthenticatedOwner(authenticatedEmail);
+
+        TenantResident tenant = findOwnedTenant(
+                tenantId,
+                owner.getId()
+        );
+
+        if (tenant.getEmail() == null || tenant.getEmail().isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "This tenant does not have a registered email address."
+            );
+        }
+
+        if (subject == null || subject.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Email subject is required."
+            );
+        }
+
+        if (message == null || message.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Email message is required."
+            );
+        }
+
+        try {
+            sendGridEmailService.sendTenantMessageEmail(
+                    tenant.getEmail(),
+                    tenant.getFullName(),
+                    owner.getName(),
+                    subject,
+                    message
+            );
+
+        } catch (IOException | IllegalStateException ex) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "CrediCore could not send the email. " + ex.getMessage(),
+                    ex
+            );
+        }
     }
 }

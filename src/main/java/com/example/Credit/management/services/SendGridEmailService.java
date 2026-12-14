@@ -160,14 +160,23 @@ public class SendGridEmailService {
             throw new IOException("SendGrid returned no response.");
         }
 
-        if (response.getStatusCode() < 200 ||
-                response.getStatusCode() >= 300) {
+        if (response == null
+                || response.getStatusCode() < 200
+                || response.getStatusCode() >= 300) {
+
+            int statusCode = response == null
+                    ? -1
+                    : response.getStatusCode();
+
+            String responseBody = response == null
+                    ? "No response received from SendGrid."
+                    : response.getBody();
 
             throw new IOException(
-                    "SendGrid failed. HTTP status: "
-                            + response.getStatusCode()
-                            + ". Response: "
-                            + response.getBody()
+                    "SendGrid email delivery failed. HTTP status: "
+                            + statusCode
+                            + ". Details: "
+                            + responseBody
             );
         }
 
@@ -242,5 +251,58 @@ public class SendGridEmailService {
                     ex
             );
         }
+    }
+
+    public void sendTenantMessageEmail(
+            String toEmail,
+            String tenantName,
+            String senderName,
+            String subject,
+            String message
+    ) throws IOException {
+
+        if (toEmail == null || toEmail.isBlank()) {
+            throw new IllegalArgumentException(
+                    "The tenant does not have a registered email address."
+            );
+        }
+
+        if (!isEmailConfigured()) {
+            throw new IllegalStateException(
+                    "Email service is not configured. Please configure SENDGRID_API_KEY."
+            );
+        }
+
+        if (subject == null || subject.isBlank()) {
+            throw new IllegalArgumentException("Email subject is required.");
+        }
+
+        if (message == null || message.isBlank()) {
+            throw new IllegalArgumentException("Email message is required.");
+        }
+
+        String recipientName = tenantName == null || tenantName.isBlank()
+                ? "Tenant"
+                : tenantName.trim();
+
+        String sender = senderName == null || senderName.isBlank()
+                ? "Property Management"
+                : senderName.trim();
+
+        String body =
+                "Hello " + recipientName + ",\n\n"
+                        + message.trim()
+                        + "\n\nRegards,\n"
+                        + sender
+                        + "\nCrediCore Property Management";
+
+        Mail mail = new Mail(
+                new Email(FROM_EMAIL),
+                subject.trim(),
+                new Email(toEmail.trim()),
+                new Content("text/plain", body)
+        );
+
+        sendEmail(mail);
     }
 }
