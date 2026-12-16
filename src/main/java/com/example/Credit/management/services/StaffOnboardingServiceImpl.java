@@ -1,13 +1,20 @@
+
 package com.example.Credit.management.services;
+
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.StaffRepository;
 import com.example.Credit.management.Repository.UserRepository;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,11 +30,16 @@ import java.util.List;
 @Service
 public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
+    private static final Logger logger =
+            LoggerFactory.getLogger(StaffOnboardingServiceImpl.class);
+
     private static final int INVITATION_VALIDITY_HOURS = 24;
+
     private final UserRepository userRepository;
     private final StaffRepository staffRepository;
     private final PasswordEncoder passwordEncoder;
     private final SendGridEmailService emailService;
+
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Value("${app.frontend.base-url:https://creditbank-frontend.onrender.com}")
@@ -124,10 +136,11 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         // Generate a cryptographically secure invitation token.
         String rawToken = generateToken();
 
-        // Store only the token hash.
+        // Store only the SHA-256 token hash.
         String tokenHash = hashToken(rawToken);
 
         LocalDateTime now = LocalDateTime.now();
+
         LocalDateTime expiry = now.plusHours(
                 INVITATION_VALIDITY_HOURS
         );
@@ -170,7 +183,8 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         Staff savedStaff = staffRepository.save(staff);
 
-        // Raw token is returned only to the administrator.
+        // Raw token is included only in the administrator response
+        // and the invitation email. It is never stored in the database.
         String invitationUrl = buildInvitationUrl(rawToken);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -188,11 +202,18 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         result.put("expiresAt", expiry);
         result.put("deliveryStatus", "MANUAL_SHARE");
 
-        // Optional email delivery.
-        // A failed email must not invalidate the invitation.
+        // =================================================
+        // OPTIONAL EMAIL DELIVERY
+        // =================================================
+
         if (request.isSendEmail()) {
 
             try {
+
+                logger.info(
+                        "Starting staff invitation email delivery for user ID {}.",
+                        savedUser.getId()
+                );
 
                 emailService.sendStaffInvitationEmail(
                         email,
@@ -201,26 +222,49 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 );
 
                 result.put("deliveryStatus", "EMAIL_SENT");
-
                 result.put(
                         "message",
-                        "Staff invitation created and email sent successfully."
+                        "Staff invitation created and email accepted by the email provider."
+                );
+
+                logger.info(
+                        "Staff invitation email request completed successfully for user ID {} and recipient {}.",
+                        savedUser.getId(),
+                        email
                 );
 
             } catch (Exception ex) {
 
-                // Do not log the raw invitation URL or token.
+                // Never log the invitation URL or raw token.
+                logger.error(
+                        "Staff invitation email operation failed for user ID {} and recipient {}.",
+                        savedUser.getId(),
+                        email,
+                        ex
+                );
+
                 result.put("deliveryStatus", "EMAIL_FAILED");
 
                 result.put(
                         "emailError",
-                        "Email delivery failed. Copy and share the invitation link manually."
+                        "The email could not be submitted successfully. Copy and share the invitation link manually."
                 );
             }
+
+        } else {
+
+            logger.info(
+                    "Staff invitation created for user ID {}. Email delivery was not requested.",
+                    savedUser.getId()
+            );
         }
 
         return result;
     }
+
+    // =====================================================
+    // VALIDATE STAFF INVITATION
+    // =====================================================
 
     @Override
     @Transactional(readOnly = true)
@@ -238,6 +282,7 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         return result;
     }
+
     // =====================================================
     // COMPLETE STAFF REGISTRATION
     // =====================================================
@@ -281,6 +326,7 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                     "Password must contain at least 8 characters."
             );
         }
+
         User user = findValidInvitationForUpdate(request.getToken());
 
         user.setPassword(
@@ -417,14 +463,26 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     }
 
     // =====================================================
-// BUILD STAFF INVITATION URL
-// =====================================================
+    // BUILD STAFF INVITATION URL
+    // =====================================================
 
     private String buildInvitationUrl(String token) {
 
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException(
                     "Invitation token cannot be empty."
+            );
+        }
+
+        if (frontendBaseUrl == null || frontendBaseUrl.isBlank()) {
+            throw new IllegalStateException(
+                    "Frontend base URL is not configured."
+            );
+        }
+
+        if (invitationPath == null || invitationPath.isBlank()) {
+            throw new IllegalStateException(
+                    "Staff invitation path is not configured."
             );
         }
 
@@ -460,6 +518,10 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         return value == null ? "" : value.trim();
     }
 
+    // =====================================================
+    // FIND INVITATION FOR UPDATE
+    // =====================================================
+
     private User findValidInvitationForUpdate(String rawToken) {
 
         if (rawToken == null || rawToken.isBlank()) {
@@ -482,6 +544,7 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 || !user.getRegistrationTokenExpiry().isAfter(
                 LocalDateTime.now()
         )) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "This invitation has expired."
@@ -512,6 +575,9 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         return user;
     }
 
+    // =====================================================
+    // GET ALL STAFF
+    // =====================================================
 
     @Override
     @Transactional(readOnly = true)
@@ -532,23 +598,47 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
             item.put("department", staff.getDepartment());
 
             if (user != null) {
+
                 item.put("userId", user.getId());
-                item.put("role", user.getRole() != null
-                        ? user.getRole().name() : null);
-                item.put("status", user.getStatus() != null
-                        ? user.getStatus().name() : null);
-                item.put("registrationCompleted",
-                        Boolean.TRUE.equals(user.getRegistrationCompleted()));
-                item.put("invitationPending",
+
+                item.put(
+                        "role",
+                        user.getRole() != null
+                                ? user.getRole().name()
+                                : null
+                );
+
+                item.put(
+                        "status",
+                        user.getStatus() != null
+                                ? user.getStatus().name()
+                                : null
+                );
+
+                item.put(
+                        "registrationCompleted",
+                        Boolean.TRUE.equals(user.getRegistrationCompleted())
+                );
+
+                item.put(
+                        "invitationPending",
                         user.getRegistrationTokenHash() != null
                                 && user.getRegistrationTokenExpiry() != null
                                 && user.getRegistrationTokenExpiry().isAfter(
                                 LocalDateTime.now()
                         )
-                                && !Boolean.TRUE.equals(user.getRegistrationCompleted()));
-                item.put("registrationCompletedAt",
-                        user.getRegistrationCompletedAt());
+                                && !Boolean.TRUE.equals(
+                                user.getRegistrationCompleted()
+                        )
+                );
+
+                item.put(
+                        "registrationCompletedAt",
+                        user.getRegistrationCompletedAt()
+                );
+
             } else {
+
                 item.put("userId", null);
                 item.put("role", null);
                 item.put("status", null);
@@ -562,7 +652,9 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         }).toList();
     }
 
-
+    // =====================================================
+    // REGENERATE STAFF INVITATION
+    // =====================================================
 
     @Override
     @Transactional
@@ -586,6 +678,7 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         if (user.getRole() == null
                 || user.getRole() == Role.APPLICANT) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "This user is not a staff member."
@@ -636,12 +729,21 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         result.put("name", user.getName());
         result.put("email", user.getEmail());
         result.put("role", user.getRole().name());
+        result.put("status", user.getStatus().name());
+        result.put("registrationCompleted", false);
         result.put("invitationUrl", invitationUrl);
         result.put("expiresAt", expiry);
         result.put("deliveryStatus", "MANUAL_SHARE");
 
         if (sendEmail) {
+
             try {
+
+                logger.info(
+                        "Starting regenerated staff invitation email delivery for user ID {}.",
+                        user.getId()
+                );
+
                 emailService.sendStaffInvitationEmail(
                         user.getEmail(),
                         user.getName(),
@@ -649,22 +751,44 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 );
 
                 result.put("deliveryStatus", "EMAIL_SENT");
+
                 result.put(
                         "message",
-                        "Invitation regenerated and email sent successfully."
+                        "Invitation regenerated and email accepted by the email provider."
+                );
+
+                logger.info(
+                        "Regenerated staff invitation email request completed successfully for user ID {} and recipient {}.",
+                        user.getId(),
+                        user.getEmail()
                 );
 
             } catch (Exception ex) {
+
+                // Never log the invitation URL or raw token.
+                logger.error(
+                        "Regenerated staff invitation email operation failed for user ID {} and recipient {}.",
+                        user.getId(),
+                        user.getEmail(),
+                        ex
+                );
+
                 result.put("deliveryStatus", "EMAIL_FAILED");
+
                 result.put(
                         "emailError",
-                        "Email delivery failed. Copy and share the new invitation link manually."
+                        "The email could not be submitted successfully. Copy and share the new invitation link manually."
                 );
             }
+
+        } else {
+
+            logger.info(
+                    "Invitation regenerated for user ID {}. Email delivery was not requested.",
+                    user.getId()
+            );
         }
 
         return result;
     }
-
-
 }

@@ -3,6 +3,8 @@ package com.example.Credit.management.services;
 
 import com.example.Credit.management.Model.CompleteInvitationRequest;
 import com.example.Credit.management.Model.StaffInvitationRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -30,4 +32,7 @@ public interface StaffOnboardingService {
             Long userId,
             boolean sendEmail
     );
+
+    public static final Logger logger =
+            LoggerFactory.getLogger(StaffOnboardingServiceImpl.class);
 }
