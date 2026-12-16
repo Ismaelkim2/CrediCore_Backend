@@ -1,29 +1,50 @@
-
 package com.example.Credit.management.services;
 
-import com.sendgrid.*;
-import com.sendgrid.helpers.mail.Mail;
-import com.sendgrid.helpers.mail.objects.Content;
-import com.sendgrid.helpers.mail.objects.Email;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Service
 public class SendGridEmailService {
 
-    @Value("${sendgrid.api.key:}")
-    private String sendGridApiKey;
+    private static final String RESEND_API_URL =
+            "https://api.resend.com/emails";
 
-    private static final String FROM_EMAIL = "ismaelkim2@gmail.com";
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    @Value("${resend.api.key:${RESEND_API_KEY:}}")
+    private String resendApiKey;
+
+    @Value("${resend.from.email:${RESEND_FROM_EMAIL:}}")
+    private String fromEmail;
+
+    @Value("${resend.reply.to:${RESEND_REPLY_TO:}}")
+    private String replyToEmail;
+
+    public SendGridEmailService(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newHttpClient();
+    }
 
     /*
-     * EXISTING OTP EMAIL
+     * ============================================================
+     * OTP EMAIL
      * Preserves the existing optional OTP email behaviour.
+     * ============================================================
      */
-    public void sendOtpEmail(String toEmail, String otp) throws IOException {
+    public void sendOtpEmail(String toEmail, String otp)
+            throws IOException {
 
         if (toEmail == null || toEmail.isBlank()) {
             throw new IllegalArgumentException(
@@ -39,39 +60,33 @@ public class SendGridEmailService {
 
         if (!isEmailConfigured()) {
             System.out.println(
-                    "SendGrid disabled: API key not configured."
+                    "CrediCore OTP email skipped: Resend is not configured."
             );
             return;
         }
 
-        Email from = new Email(FROM_EMAIL);
-        Email to = new Email(toEmail.trim());
-
-        Content content = new Content(
-                "text/plain",
-                "Your Credit Management OTP code is: "
+        String body =
+                "Hello,\n\n"
+                        + "Your CrediCore verification code is: "
                         + otp
-                        + "\n\nThis code is valid for 5 minutes."
-        );
+                        + "\n\nThis code is valid for 5 minutes.\n\n"
+                        + "If you did not request this code, "
+                        + "please ignore this email.\n\n"
+                        + "Regards,\n"
+                        + "CrediCore";
 
-        Mail mail = new Mail(
-                from,
-                "Credit Management - OTP Verification",
-                to,
-                content
+        sendEmail(
+                toEmail.trim(),
+                "CrediCore - OTP Verification",
+                body
         );
-
-        sendEmail(mail);
     }
 
+
     /*
+     * ============================================================
      * STAFF INVITATION EMAIL
-     *
-     * Unlike OTP delivery, this method reports missing
-     * SendGrid configuration so the administrator knows
-     * that email delivery was not attempted.
-     *
-     * The invitation remains valid even if email fails.
+     * ============================================================
      */
     public void sendStaffInvitationEmail(
             String toEmail,
@@ -94,16 +109,15 @@ public class SendGridEmailService {
         if (!isEmailConfigured()) {
             throw new IllegalStateException(
                     "Staff invitation email could not be sent. "
-                            + "SendGrid API key is not configured. "
+                            + "Resend is not configured. "
                             + "You can still share the invitation link manually."
             );
         }
 
-        String staffName = (
+        String staffName =
                 name == null || name.isBlank()
                         ? "Staff Member"
-                        : name.trim()
-        );
+                        : name.trim();
 
         String message =
                 "Hello " + staffName + ",\n\n"
@@ -121,105 +135,19 @@ public class SendGridEmailService {
                         + "Regards,\n"
                         + "CrediCore Administration";
 
-        Email from = new Email(FROM_EMAIL);
-        Email to = new Email(toEmail.trim());
-
-        Content content = new Content(
-                "text/plain",
+        sendEmail(
+                toEmail.trim(),
+                "CrediCore - Staff Registration Invitation",
                 message
         );
-
-        Mail mail = new Mail(
-                from,
-                "CrediCore - Staff Registration Invitation",
-                to,
-                content
-        );
-
-        sendEmail(mail);
-    }
-
-
-    private void sendEmail(Mail mail) throws IOException {
-
-        String apiKey = sendGridApiKey == null
-                ? ""
-                : sendGridApiKey.trim();
-
-        if (apiKey.isBlank()) {
-            throw new IllegalStateException(
-                    "SendGrid API key is missing."
-            );
-        }
-
-        System.out.println(
-                "CrediCore: Starting SendGrid request."
-        );
-
-        SendGrid sendGrid = new SendGrid(apiKey);
-
-        Request request = new Request();
-        request.setMethod(Method.POST);
-        request.setEndpoint("mail/send");
-        request.setBody(mail.build());
-
-        try {
-            Response response = sendGrid.api(request);
-
-            if (response == null) {
-                throw new IOException(
-                        "SendGrid returned a null response."
-                );
-            }
-
-            System.out.println(
-                    "CrediCore SendGrid HTTP status: "
-                            + response.getStatusCode()
-            );
-
-            System.out.println(
-                    "CrediCore SendGrid response: "
-                            + response.getBody()
-            );
-
-            if (response.getStatusCode() < 200
-                    || response.getStatusCode() >= 300) {
-
-                throw new IOException(
-                        "SendGrid rejected the email. HTTP "
-                                + response.getStatusCode()
-                                + ": "
-                                + response.getBody()
-                );
-            }
-
-            System.out.println(
-                    "CrediCore: SendGrid accepted the email."
-            );
-
-        } catch (IOException ex) {
-
-            System.err.println(
-                    "CrediCore SendGrid IOException: "
-                            + ex.getMessage()
-            );
-
-            throw ex;
-        }
     }
 
 
     /*
-     * CHECK SENDGRID CONFIGURATION
+     * ============================================================
+     * TENANT INVITATION EMAIL
+     * ============================================================
      */
-    public boolean isEmailConfigured() {
-
-        return sendGridApiKey != null
-                && !sendGridApiKey.trim().isBlank()
-                && sendGridApiKey.trim().startsWith("SG.");
-    }
-
-
     public void sendTenantInvitationEmail(
             String toEmail,
             String tenantName,
@@ -232,8 +160,9 @@ public class SendGridEmailService {
             );
         }
 
-        if (invitationUrl == null ||
-                !invitationUrl.startsWith("https://")) {
+        if (invitationUrl == null
+                || !invitationUrl.startsWith("https://")) {
+
             throw new IllegalArgumentException(
                     "A valid HTTPS invitation URL is required."
             );
@@ -241,42 +170,51 @@ public class SendGridEmailService {
 
         if (!isEmailConfigured()) {
             throw new IllegalStateException(
-                    "SendGrid is not configured."
+                    "Resend email service is not configured."
             );
         }
+
+        String recipientName =
+                tenantName == null || tenantName.isBlank()
+                        ? "Tenant"
+                        : tenantName.trim();
 
         String subject = "Complete Your Tenant Registration";
 
         String body =
-                "Hello " + tenantName + ",\n\n" +
-                        "You have been invited to register as a tenant " +
-                        "on the CrediCore Property Management Platform.\n\n" +
-                        "Please complete your tenant registration using this secure link:\n\n" +
-                        invitationUrl + "\n\n" +
-                        "This invitation expires after 48 hours and can only be used once.\n\n" +
-                        "After submitting your details, your tenant agent will review " +
-                        "and approve your registration.\n\n" +
-                        "If you were not expecting this invitation, please ignore this email.\n\n" +
-                        "Regards,\n" +
-                        "CrediCore Property Management";
-
-        Mail mail = new Mail(
-                new Email(FROM_EMAIL),
-                subject,
-                new Email(toEmail),
-                new Content("text/plain", body)
-        );
+                "Hello " + recipientName + ",\n\n"
+                        + "You have been invited to register as a tenant "
+                        + "on the CrediCore Property Management Platform.\n\n"
+                        + "Please complete your tenant registration "
+                        + "using this secure link:\n\n"
+                        + invitationUrl + "\n\n"
+                        + "This invitation expires after 48 hours "
+                        + "and can only be used once.\n\n"
+                        + "After submitting your details, your tenant agent "
+                        + "will review and approve your registration.\n\n"
+                        + "If you were not expecting this invitation, "
+                        + "please ignore this email.\n\n"
+                        + "Regards,\n"
+                        + "CrediCore Property Management";
 
         try {
-            sendEmail(mail);
+            sendEmail(toEmail.trim(), subject, body);
+
         } catch (Exception ex) {
             throw new IllegalStateException(
-                    "Tenant invitation email could not be sent.",
+                    "Tenant invitation email could not be sent: "
+                            + ex.getMessage(),
                     ex
             );
         }
     }
 
+
+    /*
+     * ============================================================
+     * TENANT MESSAGE EMAIL
+     * ============================================================
+     */
     public void sendTenantMessageEmail(
             String toEmail,
             String tenantName,
@@ -293,25 +231,32 @@ public class SendGridEmailService {
 
         if (!isEmailConfigured()) {
             throw new IllegalStateException(
-                    "Email service is not configured. Please configure SENDGRID_API_KEY."
+                    "Email service is not configured. "
+                            + "Please configure RESEND_API_KEY and RESEND_FROM_EMAIL."
             );
         }
 
         if (subject == null || subject.isBlank()) {
-            throw new IllegalArgumentException("Email subject is required.");
+            throw new IllegalArgumentException(
+                    "Email subject is required."
+            );
         }
 
         if (message == null || message.isBlank()) {
-            throw new IllegalArgumentException("Email message is required.");
+            throw new IllegalArgumentException(
+                    "Email message is required."
+            );
         }
 
-        String recipientName = tenantName == null || tenantName.isBlank()
-                ? "Tenant"
-                : tenantName.trim();
+        String recipientName =
+                tenantName == null || tenantName.isBlank()
+                        ? "Tenant"
+                        : tenantName.trim();
 
-        String sender = senderName == null || senderName.isBlank()
-                ? "Property Management"
-                : senderName.trim();
+        String sender =
+                senderName == null || senderName.isBlank()
+                        ? "Property Management"
+                        : senderName.trim();
 
         String body =
                 "Hello " + recipientName + ",\n\n"
@@ -320,75 +265,220 @@ public class SendGridEmailService {
                         + sender
                         + "\nCrediCore Property Management";
 
-        Mail mail = new Mail(
-                new Email(FROM_EMAIL),
+        sendEmail(
+                toEmail.trim(),
                 subject.trim(),
-                new Email(toEmail.trim()),
-                new Content("text/plain", body)
+                body
         );
-
-        sendEmail(mail);
     }
 
 
+    /*
+     * ============================================================
+     * CENTRAL RESEND EMAIL SENDER
+     * All CrediCore email workflows use this method.
+     * ============================================================
+     */
+    private void sendEmail(
+            String toEmail,
+            String subject,
+            String text
+    ) throws IOException {
 
-    @PostConstruct
-    public void diagnoseSendGridConfiguration() {
-
-        String renderKey = System.getenv("SENDGRID_API_KEY");
-
-        String configuredKey = sendGridApiKey == null
-                ? ""
-                : sendGridApiKey.trim();
-
-        String environmentKey = renderKey == null
-                ? ""
-                : renderKey.trim();
-
-        System.out.println("========== SENDGRID CONFIGURATION ==========");
-        System.out.println("Environment variable present: "
-                + !environmentKey.isBlank());
-
-        System.out.println("Spring property present: "
-                + !configuredKey.isBlank());
-
-        System.out.println("Environment key length: "
-                + environmentKey.length());
-
-        System.out.println("Spring property key length: "
-                + configuredKey.length());
-
-        System.out.println("Spring property matches environment: "
-                + configuredKey.equals(environmentKey));
-
-        System.out.println("============================================");
-    }
-
-
-    public void testSendGridAuthentication() throws IOException {
-
-        String apiKey = sendGridApiKey == null
-                ? ""
-                : sendGridApiKey.trim();
-
-        if (apiKey.isBlank()) {
-            throw new IllegalStateException("SendGrid key is empty");
+        if (!isEmailConfigured()) {
+            throw new IllegalStateException(
+                    "Resend email service is not configured. "
+                            + "Check RESEND_API_KEY and RESEND_FROM_EMAIL."
+            );
         }
 
-        SendGrid sendGrid = new SendGrid(apiKey);
+        try {
 
-        Request request = new Request();
-        request.setMethod(Method.GET);
-        request.setEndpoint("scopes");
+            Map<String, Object> payload = new LinkedHashMap<>();
 
-        Response response = sendGrid.api(request);
+            payload.put("from", fromEmail.trim());
+            payload.put("to", new String[]{toEmail});
+            payload.put("subject", subject);
+            payload.put("text", text);
 
-        System.out.println("SENDGRID SCOPES TEST STATUS: "
-                + response.getStatusCode());
+            if (replyToEmail != null && !replyToEmail.isBlank()) {
+                payload.put("reply_to", replyToEmail.trim());
+            }
 
-        System.out.println("SENDGRID SCOPES TEST RESPONSE: "
-                + response.getBody());
+            String requestBody =
+                    objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(RESEND_API_URL))
+                    .header(
+                            "Authorization",
+                            "Bearer " + resendApiKey.trim()
+                    )
+                    .header(
+                            "Content-Type",
+                            "application/json"
+                    )
+                    .header(
+                            "Accept",
+                            "application/json"
+                    )
+                    .POST(
+                            HttpRequest.BodyPublishers.ofString(
+                                    requestBody,
+                                    StandardCharsets.UTF_8
+                            )
+                    )
+                    .build();
+
+            System.out.println(
+                    "CrediCore: Sending email through Resend."
+            );
+
+            HttpResponse<String> response =
+                    httpClient.send(
+                            request,
+                            HttpResponse.BodyHandlers.ofString()
+                    );
+
+            int statusCode = response.statusCode();
+
+            System.out.println(
+                    "CrediCore Resend HTTP status: " + statusCode
+            );
+
+            if (statusCode < 200 || statusCode >= 300) {
+
+                String errorBody = response.body();
+
+                System.err.println(
+                        "CrediCore Resend rejected the email: "
+                                + errorBody
+                );
+
+                throw new IOException(
+                        "Resend rejected the email. HTTP "
+                                + statusCode
+                                + ": "
+                                + errorBody
+                );
+            }
+
+            System.out.println(
+                    "CrediCore: Resend accepted the email."
+            );
+
+        } catch (InterruptedException ex) {
+
+            Thread.currentThread().interrupt();
+
+            throw new IOException(
+                    "Email sending was interrupted.",
+                    ex
+            );
+
+        } catch (IOException ex) {
+
+            System.err.println(
+                    "CrediCore Resend IOException: "
+                            + ex.getMessage()
+            );
+
+            throw ex;
+        }
     }
 
 
+    /*
+     * ============================================================
+     * RESEND CONFIGURATION CHECK
+     * ============================================================
+     */
+    public boolean isEmailConfigured() {
+
+        String apiKey =
+                resendApiKey == null
+                        ? ""
+                        : resendApiKey.trim();
+
+        String sender =
+                fromEmail == null
+                        ? ""
+                        : fromEmail.trim();
+
+        return apiKey.startsWith("re_")
+                && !sender.isBlank();
+    }
+
+
+    /*
+     * ============================================================
+     * STARTUP CONFIGURATION DIAGNOSTICS
+     * Never print the API key itself.
+     * ============================================================
+     */
+    @PostConstruct
+    public void diagnoseResendConfiguration() {
+
+        String key =
+                resendApiKey == null
+                        ? ""
+                        : resendApiKey.trim();
+
+        String sender =
+                fromEmail == null
+                        ? ""
+                        : fromEmail.trim();
+
+        System.out.println(
+                "========== RESEND CONFIGURATION =========="
+        );
+
+        System.out.println(
+                "Resend API key present: " + !key.isBlank()
+        );
+
+        System.out.println(
+                "Resend API key format valid: "
+                        + key.startsWith("re_")
+        );
+
+        System.out.println(
+                "Sender email configured: " + !sender.isBlank()
+        );
+
+        System.out.println(
+                "Reply-to configured: "
+                        + (replyToEmail != null
+                        && !replyToEmail.isBlank())
+        );
+
+        System.out.println(
+                "Email service ready: " + isEmailConfigured()
+        );
+
+        System.out.println(
+                "==========================================="
+        );
+    }
+
+
+    /*
+     * Legacy method name retained for compatibility.
+     * This checks local configuration only; it does not send a test email.
+     */
+    @Deprecated
+    public void testSendGridAuthentication() throws IOException {
+
+        if (!isEmailConfigured()) {
+            throw new IllegalStateException(
+                    "Resend configuration is incomplete. "
+                            + "Check RESEND_API_KEY and RESEND_FROM_EMAIL."
+            );
+        }
+
+        System.out.println(
+                "Resend configuration is present. "
+                        + "Use an actual email test to verify API authentication."
+        );
+    }
 }
