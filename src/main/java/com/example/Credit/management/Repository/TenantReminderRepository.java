@@ -125,4 +125,28 @@ public interface TenantReminderRepository
             @Param("now") LocalDateTime now,
             @Param("maxAttempts") int maxAttempts
     );
+
+    Optional<TenantReminder> findFirstByMaintenanceTaskIdAndStatusNotOrderByCreatedAtDesc(
+            Long maintenanceTaskId,
+            TenantReminder.ReminderStatus status
+    );
+
+    List<TenantReminder> findByMaintenanceTaskIdOrderByDueDateAsc(
+            Long maintenanceTaskId
+    );
+
+    Optional<TenantReminder> findByMaintenanceTaskIdAndDueDate(
+            Long maintenanceTaskId,
+            LocalDate dueDate
+    );
+
+    boolean existsByMaintenanceTaskIdAndDueDateAndStatusNot(
+            Long maintenanceTaskId,
+            LocalDate dueDate,
+            TenantReminder.ReminderStatus status
+    );
+
+    Optional<TenantReminder> findFirstByMaintenanceTaskIdOrderByCreatedAtDesc(
+            Long maintenanceTaskId
+    );
 }

@@ -137,6 +137,9 @@ public class TenantReminder {
     @Version
     private Long version;
 
+    @Column(name = "maintenance_task_id")
+    private Long maintenanceTaskId;
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime now = LocalDateTime.now();
@@ -259,6 +262,14 @@ public class TenantReminder {
 
     public Long getVersion() {
         return version;
+    }
+
+    public Long getMaintenanceTaskId() {
+        return maintenanceTaskId;
+    }
+
+    public void setMaintenanceTaskId(Long maintenanceTaskId) {
+        this.maintenanceTaskId = maintenanceTaskId;
     }
 
     public void setTenantId(Long value) {

@@ -26,6 +26,7 @@ public class TenantMaintenanceServiceImpl
     private final TenantResidentRepository residentRepository;
     private final TenantLeaseRepository leaseRepository;
     private final UserRepository userRepository;
+    private final TenantReminderRepository reminderRepository;
 
     public TenantMaintenanceServiceImpl(
             TenantMaintenanceRequestRepository maintenanceRepository,
@@ -34,7 +35,7 @@ public class TenantMaintenanceServiceImpl
             TenantUnitRepository unitRepository,
             TenantResidentRepository residentRepository,
             TenantLeaseRepository leaseRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository, TenantReminderRepository reminderRepository) {
 
         this.maintenanceRepository = maintenanceRepository;
         this.preventiveRepository = preventiveRepository;
@@ -43,6 +44,7 @@ public class TenantMaintenanceServiceImpl
         this.residentRepository = residentRepository;
         this.leaseRepository = leaseRepository;
         this.userRepository = userRepository;
+        this.reminderRepository = reminderRepository;
     }
 
     // =========================================================
@@ -458,9 +460,12 @@ public class TenantMaintenanceServiceImpl
 
         applyPreventiveData(entity, request);
 
-        return toPreventiveResponse(
-                preventiveRepository.save(entity)
-        );
+        entity = preventiveRepository.save(entity);
+
+        // Automatically create its reminder.
+        synchronisePreventiveReminder(entity, owner);
+
+        return toPreventiveResponse(entity);
     }
 
     @Override
@@ -486,9 +491,12 @@ public class TenantMaintenanceServiceImpl
 
         applyPreventiveData(entity, request);
 
-        return toPreventiveResponse(
-                preventiveRepository.save(entity)
-        );
+        entity = preventiveRepository.save(entity);
+
+        // Update the existing linked reminder.
+        synchronisePreventiveReminder(entity, owner);
+
+        return toPreventiveResponse(entity);
     }
 
     @Override
@@ -498,6 +506,9 @@ public class TenantMaintenanceServiceImpl
 
         TenantPreventiveMaintenanceTask entity =
                 findOwnedPreventiveTask(id, owner.getId());
+
+        // Cancel the linked reminder before deleting the task.
+        cancelPreventiveReminder(entity.getId());
 
         preventiveRepository.delete(entity);
     }
@@ -766,5 +777,204 @@ public class TenantMaintenanceServiceImpl
                         HttpStatus.NOT_FOUND,
                         "Preventive maintenance task was not found."
                 ));
+    }
+
+
+    // =========================================================
+// PREVENTIVE MAINTENANCE → REMINDER SYNCHRONISATION
+// =========================================================
+
+    private void synchronisePreventiveReminder(
+            TenantPreventiveMaintenanceTask task,
+            User owner) {
+
+        if (task == null || task.getId() == null) {
+            return;
+        }
+
+        TenantReminder reminder = reminderRepository
+                .findFirstByMaintenanceTaskIdOrderByCreatedAtDesc(
+                        task.getId()
+                )
+                .orElseGet(TenantReminder::new);
+
+        boolean creating = reminder.getId() == null;
+
+        boolean dateChanged = !creating
+                && reminder.getDueDate() != null
+                && !reminder.getDueDate().equals(task.getNextDue());
+
+        TenantPreventiveMaintenanceTask.TaskStatus taskStatus =
+                task.getStatus();
+
+        // Completed and inactive tasks must not have active reminders.
+        if (taskStatus ==
+                TenantPreventiveMaintenanceTask.TaskStatus.COMPLETED
+                || taskStatus ==
+                TenantPreventiveMaintenanceTask.TaskStatus.INACTIVE) {
+
+            cancelPreventiveReminder(reminder);
+            return;
+        }
+
+        // Link the reminder to its originating preventive task.
+        reminder.setMaintenanceTaskId(task.getId());
+
+        // Property and unit references.
+        reminder.setPropertyId(task.getProperty().getId());
+
+        reminder.setUnitId(
+                task.getUnit() != null
+                        ? task.getUnit().getId()
+                        : null
+        );
+
+        // Preventive maintenance reminder details.
+        reminder.setTitle(
+                "Preventive Maintenance: " + task.getTitle()
+        );
+
+        reminder.setMessage(buildPreventiveReminderMessage(task));
+
+        reminder.setType(
+                TenantReminder.ReminderType.MAINTENANCE
+        );
+
+        reminder.setChannel(
+                TenantReminder.ReminderChannel.IN_APP
+        );
+
+        reminder.setDueDate(task.getNextDue());
+
+        // Schedule the reminder for 9:00 AM on the due date.
+        reminder.setScheduledAt(
+                task.getNextDue().atTime(9, 0)
+        );
+
+        reminder.setAssignedTo(task.getAssignedTo());
+
+        reminder.setCreatedBy(
+                creating
+                        ? owner.getEmail()
+                        : reminder.getCreatedBy()
+        );
+
+        // Stable key prevents duplicate reminders for the same task.
+        reminder.setIdempotencyKey(
+                "PREVENTIVE_MAINTENANCE:"
+                        + owner.getId()
+                        + ":"
+                        + task.getId()
+        );
+
+        // Reactivate a cancelled reminder or reset it when
+        // the maintenance due date has changed.
+        if (creating || dateChanged
+                || reminder.getStatus() ==
+                TenantReminder.ReminderStatus.CANCELLED
+                || reminder.getStatus() ==
+                TenantReminder.ReminderStatus.FOLLOWED_UP) {
+
+            reminder.setStatus(
+                    TenantReminder.ReminderStatus.PENDING
+            );
+
+            reminder.setCancelledAt(null);
+            reminder.setLastError(null);
+            reminder.setAttemptCount(0);
+            reminder.setLastAttemptAt(null);
+            reminder.setNextAttemptAt(null);
+        }
+
+        reminderRepository.save(reminder);
+    }
+
+
+// =========================================================
+// PREVENTIVE REMINDER MESSAGE
+// =========================================================
+
+    private String buildPreventiveReminderMessage(
+            TenantPreventiveMaintenanceTask task) {
+
+        StringBuilder message = new StringBuilder();
+
+        message.append("Scheduled preventive maintenance is due.");
+
+        message.append("\nTask: ")
+                .append(task.getTitle());
+
+        message.append("\nProperty: ")
+                .append(task.getProperty().getName());
+
+        if (task.getUnit() != null) {
+            message.append("\nUnit: ")
+                    .append(task.getUnit().getUnitNumber());
+        }
+
+        message.append("\nCategory: ")
+                .append(task.getCategory());
+
+        message.append("\nFrequency: ")
+                .append(task.getFrequency());
+
+        message.append("\nDue date: ")
+                .append(task.getNextDue());
+
+        if (task.getAssignedTo() != null
+                && !task.getAssignedTo().isBlank()) {
+
+            message.append("\nAssigned to: ")
+                    .append(task.getAssignedTo());
+        }
+
+        return message.toString();
+    }
+
+
+// =========================================================
+// CANCEL PREVENTIVE REMINDER
+// =========================================================
+
+    private void cancelPreventiveReminder(
+            TenantReminder reminder) {
+
+        if (reminder == null || reminder.getId() == null) {
+            return;
+        }
+
+        if (reminder.getStatus() ==
+                TenantReminder.ReminderStatus.CANCELLED) {
+            return;
+        }
+
+        reminder.setStatus(
+                TenantReminder.ReminderStatus.CANCELLED
+        );
+
+        reminder.setCancelledAt(
+                java.time.LocalDateTime.now()
+        );
+
+        reminderRepository.save(reminder);
+    }
+
+
+// =========================================================
+// CANCEL REMINDER BY PREVENTIVE TASK
+// =========================================================
+
+    private void cancelPreventiveReminder(
+            Long maintenanceTaskId) {
+
+        if (maintenanceTaskId == null) {
+            return;
+        }
+
+        reminderRepository
+                .findFirstByMaintenanceTaskIdOrderByCreatedAtDesc(
+                        maintenanceTaskId
+                )
+                .ifPresent(this::cancelPreventiveReminder);
     }
 }

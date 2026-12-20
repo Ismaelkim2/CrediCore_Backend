@@ -1,3 +1,4 @@
+
 package com.example.Credit.management.DTO;
 
 import com.example.Credit.management.Model.TenantReminder;
@@ -17,6 +18,9 @@ public record CreateTenantReminderRequest(
 
         @Positive
         Long unitId,
+
+        @Positive
+        Long maintenanceTaskId,
 
         @NotBlank
         @Size(max = 160)
@@ -43,4 +47,5 @@ public record CreateTenantReminderRequest(
 
         @Size(max = 200)
         String idempotencyKey
+
 ) {}

@@ -5,6 +5,7 @@ import com.example.Credit.management.DTO.*;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.ReminderAuditLogRepository;
 import com.example.Credit.management.Repository.TenantLeaseRepository;
+import com.example.Credit.management.Repository.TenantPreventiveMaintenanceRepository;
 import com.example.Credit.management.Repository.TenantPropertyRepository;
 import com.example.Credit.management.Repository.TenantReminderRepository;
 import com.example.Credit.management.Repository.TenantResidentRepository;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -36,6 +38,7 @@ public class TenantReminderService {
     private final TenantPropertyRepository propertyRepository;
     private final TenantUnitRepository unitRepository;
     private final TenantLeaseRepository leaseRepository;
+    private final TenantPreventiveMaintenanceRepository preventiveRepository;
     private final UserRepository userRepository;
 
     public TenantReminderService(
@@ -46,6 +49,7 @@ public class TenantReminderService {
             TenantPropertyRepository propertyRepository,
             TenantUnitRepository unitRepository,
             TenantLeaseRepository leaseRepository,
+            TenantPreventiveMaintenanceRepository preventiveRepository,
             UserRepository userRepository
     ) {
         this.reminders = reminders;
@@ -55,6 +59,7 @@ public class TenantReminderService {
         this.propertyRepository = propertyRepository;
         this.unitRepository = unitRepository;
         this.leaseRepository = leaseRepository;
+        this.preventiveRepository = preventiveRepository;
         this.userRepository = userRepository;
     }
 
@@ -190,7 +195,6 @@ public class TenantReminderService {
             );
         }
 
-        // Agents can only use their own properties.
         if (!isAdmin(actor)
                 && !property.getOwner().getId().equals(actor.getId())) {
 
@@ -200,8 +204,6 @@ public class TenantReminderService {
             );
         }
 
-        // If a tenant is supplied, the property must belong
-        // to the same agent who owns that tenant.
         if (tenant != null
                 && !property.getOwner().getId().equals(
                 tenant.getOwner().getId()
@@ -267,6 +269,85 @@ public class TenantReminderService {
     }
 
     // =========================================================
+    // VALIDATE PREVENTIVE MAINTENANCE TASK LINK
+    // =========================================================
+
+    private TenantPreventiveMaintenanceTask validateMaintenanceTask(
+            Long maintenanceTaskId,
+            Long propertyId,
+            Long unitId,
+            User actor
+    ) {
+
+        if (maintenanceTaskId == null) {
+            return null;
+        }
+
+        if (maintenanceTaskId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A valid preventive maintenance task ID is required."
+            );
+        }
+
+        TenantPreventiveMaintenanceTask task =
+                preventiveRepository.findById(maintenanceTaskId)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Preventive maintenance task not found."
+                        ));
+
+        if (task.getOwner() == null
+                || task.getOwner().getId() == null
+                || task.getOwner().getRole() != Role.TENANT_AGENT) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The maintenance task does not have a valid tenant agent owner."
+            );
+        }
+
+        if (!isAdmin(actor)
+                && !task.getOwner().getId().equals(actor.getId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You cannot link a maintenance task belonging to another agent."
+            );
+        }
+
+        if (task.getProperty() == null
+                || !Objects.equals(task.getProperty().getId(), propertyId)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The maintenance task does not belong to the selected property."
+            );
+        }
+
+        if (unitId != null
+                && (task.getUnit() == null
+                || !Objects.equals(task.getUnit().getId(), unitId))) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The maintenance task does not belong to the selected unit."
+            );
+        }
+
+        if (task.getStatus() == TenantPreventiveMaintenanceTask.TaskStatus.COMPLETED
+                || task.getStatus() == TenantPreventiveMaintenanceTask.TaskStatus.INACTIVE) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A completed or inactive maintenance task cannot receive a new reminder."
+            );
+        }
+
+        return task;
+    }
+
+    // =========================================================
     // CREATE REMINDER
     // =========================================================
 
@@ -300,12 +381,47 @@ public class TenantReminderService {
             );
         }
 
+        if (calendar && request.maintenanceTaskId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Calendar events cannot be linked to preventive maintenance tasks."
+            );
+        }
+
+        if (request.maintenanceTaskId() != null
+                && request.type() != TenantReminder.ReminderType.MAINTENANCE) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A maintenance task can only be linked to a MAINTENANCE reminder."
+            );
+        }
+
         validatePropertyAndUnit(
                 request.propertyId(),
                 request.unitId(),
                 tenant,
                 currentUser
         );
+
+        TenantPreventiveMaintenanceTask maintenanceTask = null;
+
+        if (request.maintenanceTaskId() != null) {
+
+            if (request.propertyId() == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Property ID is required for a maintenance task reminder."
+                );
+            }
+
+            maintenanceTask = validateMaintenanceTask(
+                    request.maintenanceTaskId(),
+                    request.propertyId(),
+                    request.unitId(),
+                    currentUser
+            );
+        }
 
         String title = clean(request.title());
         String message = clean(request.message());
@@ -337,6 +453,10 @@ public class TenantReminderService {
         reminder.setPropertyId(request.propertyId());
         reminder.setUnitId(request.unitId());
 
+        reminder.setMaintenanceTaskId(
+                maintenanceTask == null ? null : maintenanceTask.getId()
+        );
+
         reminder.setTitle(title);
         reminder.setMessage(message);
         reminder.setType(request.type());
@@ -353,7 +473,7 @@ public class TenantReminderService {
         reminder.setAmount(request.amount());
         reminder.setScheduledAt(request.scheduledAt());
 
-        // Always use the authenticated user, never a request-supplied creator.
+        // The authenticated actor is always the creator.
         reminder.setCreatedBy(currentUser.getEmail());
 
         reminder.setIdempotencyKey(idempotencyKey);
@@ -370,7 +490,9 @@ public class TenantReminderService {
                 saved,
                 "CREATED",
                 currentUser.getEmail(),
-                calendar
+                maintenanceTask != null
+                        ? "Preventive maintenance reminder created."
+                        : calendar
                         ? "Calendar event created."
                         : "Reminder created."
         );
@@ -581,7 +703,8 @@ public class TenantReminderService {
         );
 
         return events.stream()
-                .filter(event -> event.getType() == TenantReminder.ReminderType.CALENDAR)
+                .filter(event -> event.getType()
+                        == TenantReminder.ReminderType.CALENDAR)
                 .map(this::toResponse)
                 .toList();
     }
@@ -606,6 +729,13 @@ public class TenantReminderService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Valid calendar event details are required."
+            );
+        }
+
+        if (request.maintenanceTaskId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Calendar events cannot be linked to preventive maintenance tasks."
             );
         }
 
@@ -653,6 +783,8 @@ public class TenantReminderService {
         reminder.setTenantId(request.tenantId());
         reminder.setPropertyId(request.propertyId());
         reminder.setUnitId(request.unitId());
+
+        reminder.setMaintenanceTaskId(null);
 
         reminder.setTitle(title);
         reminder.setMessage(message);
@@ -771,7 +903,7 @@ public class TenantReminderService {
     // VALIDATE AMOUNT
     // =========================================================
 
-    private void validateAmount(java.math.BigDecimal amount) {
+    private void validateAmount(BigDecimal amount) {
 
         if (amount != null && amount.signum() < 0) {
             throw new ResponseStatusException(
@@ -849,12 +981,21 @@ public class TenantReminderService {
             );
         }
 
-        if (request.reminder().type() == null
-                || request.reminder().type() == TenantReminder.ReminderType.CALENDAR) {
+        CreateTenantReminderRequest original = request.reminder();
+
+        if (original.type() == null
+                || original.type() == TenantReminder.ReminderType.CALENDAR) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Calendar events cannot be sent as bulk tenant reminders."
+            );
+        }
+
+        if (original.maintenanceTaskId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Preventive maintenance task reminders cannot be sent as bulk tenant reminders."
             );
         }
 
@@ -870,12 +1011,10 @@ public class TenantReminderService {
             );
         }
 
-        // Validate every recipient before saving any reminder.
+        // Validate every recipient before creating any reminder.
         for (Long tenantId : tenantIds) {
             validateTenant(tenantId, currentUser);
         }
-
-        CreateTenantReminderRequest original = request.reminder();
 
         List<TenantReminderResponse> results = new ArrayList<>();
 
@@ -899,6 +1038,7 @@ public class TenantReminderService {
                             tenantId,
                             original.propertyId(),
                             original.unitId(),
+                            null, // maintenanceTaskId: bulk reminders are not task-linked
                             original.title(),
                             original.message(),
                             original.type(),
@@ -932,7 +1072,8 @@ public class TenantReminderService {
         if (isAdmin(currentUser)) {
             count = tenantRepository.findAll()
                     .stream()
-                    .filter(t -> t.getStatus() == TenantResident.TenantStatus.ACTIVE)
+                    .filter(t -> t.getStatus()
+                            == TenantResident.TenantStatus.ACTIVE)
                     .filter(t -> t.getOwner() != null
                             && t.getOwner().getRole() == Role.TENANT_AGENT)
                     .count();
@@ -977,12 +1118,20 @@ public class TenantReminderService {
             );
         }
 
+        if (details.maintenanceTaskId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Preventive maintenance task reminders cannot be sent to all tenants."
+            );
+        }
+
         List<TenantResident> eligibleTenants;
 
         if (isAdmin(currentUser)) {
             eligibleTenants = tenantRepository.findAll()
                     .stream()
-                    .filter(t -> t.getStatus() == TenantResident.TenantStatus.ACTIVE)
+                    .filter(t -> t.getStatus()
+                            == TenantResident.TenantStatus.ACTIVE)
                     .filter(t -> t.getOwner() != null
                             && t.getOwner().getRole() == Role.TENANT_AGENT)
                     .toList();
@@ -991,7 +1140,8 @@ public class TenantReminderService {
                             currentUser.getId()
                     )
                     .stream()
-                    .filter(t -> t.getStatus() == TenantResident.TenantStatus.ACTIVE)
+                    .filter(t -> t.getStatus()
+                            == TenantResident.TenantStatus.ACTIVE)
                     .toList();
         }
 
@@ -1013,6 +1163,7 @@ public class TenantReminderService {
                         null,
                         details.propertyId(),
                         details.unitId(),
+                        null, // maintenanceTaskId
                         details.title(),
                         details.message(),
                         details.type(),
@@ -1058,8 +1209,6 @@ public class TenantReminderService {
 
             if (resident != null && resident.getOwner() != null) {
 
-                // Use the actual tenant owner, not the reminder creator.
-                // This also supports administrator-created reminders.
                 tenant = tenantResidentService.getById(
                         resident.getId(),
                         resident.getOwner().getEmail()
