@@ -152,6 +152,20 @@ public class TenantMaintenanceController {
         );
     }
 
+    @GetMapping("/preventive/{id}")
+    public ResponseEntity<TenantPreventiveMaintenanceDTO> getPreventiveTask(
+            @PathVariable Long id,
+            Principal principal) {
+
+        return ResponseEntity.ok(
+                maintenanceService.getPreventiveTask(
+                        id,
+                        authenticatedEmail(principal)
+                )
+        );
+    }
+
+
     @PostMapping("/preventive")
     public ResponseEntity<TenantPreventiveMaintenanceDTO> createPreventiveTask(
             @RequestBody TenantPreventiveMaintenanceDTO request,

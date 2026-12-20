@@ -713,15 +713,18 @@ public class TenantMaintenanceServiceImpl
         TenantProperty property = entity.getProperty();
         TenantUnit unit = entity.getUnit();
 
+        LocalDate nextDue = entity.getNextDue();
+
         TenantPreventiveMaintenanceTask.TaskStatus status =
                 entity.getStatus();
 
-        if (status != TenantPreventiveMaintenanceTask.TaskStatus.COMPLETED &&
-                status != TenantPreventiveMaintenanceTask.TaskStatus.INACTIVE) {
+        if (status != TenantPreventiveMaintenanceTask.TaskStatus.COMPLETED
+                && status != TenantPreventiveMaintenanceTask.TaskStatus.INACTIVE
+                && nextDue != null) {
 
-            status = entity.getNextDue().isBefore(LocalDate.now())
+            status = nextDue.isBefore(LocalDate.now())
                     ? TenantPreventiveMaintenanceTask.TaskStatus.OVERDUE
-                    : entity.getNextDue().isEqual(LocalDate.now())
+                    : nextDue.isEqual(LocalDate.now())
                     ? TenantPreventiveMaintenanceTask.TaskStatus.DUE
                     : TenantPreventiveMaintenanceTask.TaskStatus.SCHEDULED;
         }
@@ -731,15 +734,15 @@ public class TenantMaintenanceServiceImpl
                 entity.getTitle(),
                 entity.getDescription(),
 
-                property.getId(),
-                property.getName(),
+                property != null ? property.getId() : null,
+                property != null ? property.getName() : null,
 
                 unit != null ? unit.getId() : null,
                 unit != null ? unit.getUnitNumber() : null,
 
                 entity.getCategory(),
                 entity.getFrequency(),
-                entity.getNextDue(),
+                nextDue,
                 entity.getLastCompleted(),
                 entity.getAssignedTo(),
 
@@ -976,5 +979,19 @@ public class TenantMaintenanceServiceImpl
                         maintenanceTaskId
                 )
                 .ifPresent(this::cancelPreventiveReminder);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TenantPreventiveMaintenanceDTO getPreventiveTask(
+            Long id,
+            String email) {
+
+        User owner = getOwner(email);
+
+        TenantPreventiveMaintenanceTask task =
+                findOwnedPreventiveTask(id, owner.getId());
+
+        return toPreventiveResponse(task);
     }
 }

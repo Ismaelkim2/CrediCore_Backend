@@ -43,4 +43,9 @@ public interface TenantMaintenanceService {
     );
 
     void deletePreventiveTask(Long id, String email);
+
+    TenantPreventiveMaintenanceDTO getPreventiveTask(
+            Long id,
+            String email
+    );
 }
