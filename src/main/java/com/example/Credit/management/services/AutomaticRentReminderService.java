@@ -203,17 +203,18 @@ public class AutomaticRentReminderService {
 
             CreateTenantReminderRequest request =
                     new CreateTenantReminderRequest(
-                            candidate.tenantId(),
-                            null,
-                            null,
-                            title,
-                            message,
-                            type,
-                            channel,
-                            candidate.dueDate(),
-                            candidate.outstandingAmount(),
-                            null,
-                            idempotencyKey
+                            candidate.tenantId(),          // tenantId
+                            null,                          // propertyId
+                            null,                          // unitId
+                            null,                          // maintenanceTaskId
+                            title,                         // title
+                            message,                       // message
+                            type,                          // reminder type
+                            channel,                       // channel
+                            candidate.dueDate(),           // dueDate
+                            candidate.outstandingAmount(), // amount
+                            null,                          // scheduledAt
+                            idempotencyKey                 // idempotencyKey
                     );
 
             /*
