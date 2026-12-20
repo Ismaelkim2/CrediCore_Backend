@@ -86,4 +86,18 @@ public interface TenantLeaseRepository
             Long tenantId,
             Long ownerId
     );
+
+    boolean existsByTenant_IdAndUnit_IdAndOwner_IdAndStatus(
+            Long tenantId,
+            Long unitId,
+            Long ownerId,
+            TenantLease.LeaseStatus status
+    );
+
+    boolean existsByTenant_IdAndUnit_Property_IdAndOwner_IdAndStatus(
+            Long tenantId,
+            Long propertyId,
+            Long ownerId,
+            TenantLease.LeaseStatus status
+    );
 }
