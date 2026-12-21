@@ -128,8 +128,8 @@ public class TenantAccountService {
         // -----------------------------------------------------
 
         BigDecimal overdue = charges.stream()
-                .filter(c -> c.getDueDate() != null)
-                .filter(c -> c.getDueDate().isBefore(today))
+                .filter(charge -> charge.getDueDate() != null)
+                .filter(charge -> charge.getDueDate().isBefore(today))
                 .map(TenantRentCharge::getBalance)
                 .filter(Objects::nonNull)
                 .filter(balance -> balance.compareTo(ZERO) > 0)
@@ -140,29 +140,30 @@ public class TenantAccountService {
         // -----------------------------------------------------
 
         BigDecimal validPayments = payments.stream()
-                .filter(p ->
-                        p.getStatus()
+                .filter(payment ->
+                        payment.getStatus()
                                 == TenantRentPayment.PaymentStatus.POSTED
                 )
                 .map(TenantRentPayment::getAmount)
                 .filter(Objects::nonNull)
                 .reduce(ZERO, BigDecimal::add);
 
-// -----------------------------------------------------
-// POSTED PAYMENT IDS
-// -----------------------------------------------------
+        // -----------------------------------------------------
+        // POSTED PAYMENT IDS
+        // -----------------------------------------------------
 
         List<Long> postedPaymentIds = payments.stream()
-                .filter(p ->
-                        p.getStatus() == TenantRentPayment.PaymentStatus.POSTED
+                .filter(payment ->
+                        payment.getStatus()
+                                == TenantRentPayment.PaymentStatus.POSTED
                 )
                 .map(TenantRentPayment::getId)
                 .filter(Objects::nonNull)
                 .toList();
 
-// -----------------------------------------------------
-// PAYMENT ALLOCATIONS
-// -----------------------------------------------------
+        // -----------------------------------------------------
+        // PAYMENT ALLOCATIONS
+        // -----------------------------------------------------
 
         List<TenantPaymentAllocation> allocations =
                 postedPaymentIds.isEmpty()
@@ -173,9 +174,9 @@ public class TenantAccountService {
                                 lease.getId()
                         )
                         .stream()
-                        .filter(a ->
-                                a.getPayment() != null
-                                        && a.getPayment().getStatus()
+                        .filter(allocation ->
+                                allocation.getPayment() != null
+                                        && allocation.getPayment().getStatus()
                                         == TenantRentPayment.PaymentStatus.POSTED
                         )
                         .toList();
@@ -230,15 +231,65 @@ public class TenantAccountService {
         BigDecimal netPosition = totalCharges.subtract(validPayments);
 
         // -----------------------------------------------------
-        // TENANT DETAILS AND PHOTOGRAPH
+        // TENANT PROFILE DETAILS
         // -----------------------------------------------------
 
-        String tenantName = lease.getTenant() != null
-                ? lease.getTenant().getFullName()
+        TenantResident tenant = lease.getTenant();
+
+        String tenantName = tenant != null
+                ? tenant.getFullName()
                 : "Unknown Tenant";
 
-        String tenantImageUrl = lease.getTenant() != null
-                ? lease.getTenant().getImageUrl()
+        String tenantImageUrl = tenant != null
+                ? tenant.getImageUrl()
+                : null;
+
+        String tenantPhoneNumber = tenant != null
+                ? tenant.getPhoneNumber()
+                : null;
+
+        String tenantEmail = tenant != null
+                ? tenant.getEmail()
+                : null;
+
+        String tenantAddress = tenant != null
+                ? tenant.getAddress()
+                : null;
+
+        String tenantIdentificationNumber = null;
+
+        if (tenant != null) {
+
+            String identificationType =
+                    tenant.getIdentificationType() != null
+                            ? tenant.getIdentificationType().name()
+                            : null;
+
+            String identificationNumber =
+                    tenant.getIdentificationNumber();
+
+            if (identificationType != null
+                    && identificationNumber != null
+                    && !identificationNumber.isBlank()) {
+
+                tenantIdentificationNumber =
+                        identificationType + " - " + identificationNumber;
+
+            } else if (identificationNumber != null
+                    && !identificationNumber.isBlank()) {
+
+                tenantIdentificationNumber = identificationNumber;
+            }
+        }
+
+        String tenantOccupation = null;
+
+        String tenantEmergencyContactName = tenant != null
+                ? tenant.getEmergencyContactName()
+                : null;
+
+        String tenantEmergencyContactPhone = tenant != null
+                ? tenant.getEmergencyContactPhone()
                 : null;
 
         // -----------------------------------------------------
@@ -257,36 +308,68 @@ public class TenantAccountService {
                         : "Unit not specified";
 
         // -----------------------------------------------------
+        // LEASE DETAILS
+        // -----------------------------------------------------
+
+        String leaseReference = lease.getLeaseCode();
+
+        LocalDate leaseStartDate = lease.getStartDate();
+
+        LocalDate leaseEndDate = lease.getEndDate();
+
+        BigDecimal monthlyRent = lease.getMonthlyRent();
+
+        BigDecimal securityDeposit = lease.getDepositAmount();
+
+        Integer rentDueDay = lease.getRentDueDay();
+
+        String leaseStatus = lease.getStatus() != null
+                ? lease.getStatus().name()
+                : null;
+
+        // -----------------------------------------------------
         // RETURN ACCOUNT SUMMARY
         // -----------------------------------------------------
 
         return new TenantAccountSummaryResponse(
 
+                // Account identification
                 lease.getId(),
-
-                String.valueOf(lease.getId()),
-
+                leaseReference,
                 tenantName,
-
                 tenantImageUrl,
 
+                // Financial information
                 totalCharges,
-
                 validPayments,
-
                 outstanding,
-
                 overdue,
-
                 credit,
-
                 netPosition,
-
                 nextRentDueDate,
 
+                // Property information
                 propertyName,
+                unitName,
 
-                unitName
+                // Tenant contact information
+                tenantPhoneNumber,
+                tenantEmail,
+                tenantAddress,
+
+                // Tenant registration information
+                tenantIdentificationNumber,
+                tenantOccupation,
+                tenantEmergencyContactName,
+                tenantEmergencyContactPhone,
+
+                // Lease information
+                leaseStartDate,
+                leaseEndDate,
+                monthlyRent,
+                securityDeposit,
+                rentDueDay,
+                leaseStatus
         );
     }
 
@@ -443,9 +526,9 @@ public class TenantAccountService {
 
         List<TenantRentStatementResponse.Transaction> periodTransactions =
                 allTransactions.stream()
-                        .filter(t -> t.date() != null)
-                        .filter(t -> !t.date().isBefore(from))
-                        .filter(t -> !t.date().isAfter(to))
+                        .filter(transaction -> transaction.date() != null)
+                        .filter(transaction -> !transaction.date().isBefore(from))
+                        .filter(transaction -> !transaction.date().isAfter(to))
                         .toList();
 
         BigDecimal runningBalance = openingBalance;
@@ -512,7 +595,7 @@ public class TenantAccountService {
 
         return new TenantRentStatementResponse(
                 lease.getId(),
-                String.valueOf(lease.getId()),
+                lease.getLeaseCode(),
                 tenantName,
                 from,
                 to,
@@ -524,6 +607,10 @@ public class TenantAccountService {
                 finalTransactions
         );
     }
+
+    // =========================================================
+    // AUTHENTICATED OWNER
+    // =========================================================
 
     private User getOwner(String email) {
 
@@ -671,7 +758,6 @@ public class TenantAccountService {
 
             LocalDate periodStart = nextPeriod.atDay(1);
 
-            // Do not create a billing period before the lease starts.
             if (periodStart.isBefore(lease.getStartDate())) {
 
                 nextPeriod = nextPeriod.plusMonths(1);
