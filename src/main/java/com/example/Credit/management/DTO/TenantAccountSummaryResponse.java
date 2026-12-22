@@ -7,6 +7,7 @@ import java.time.LocalDate;
 public record TenantAccountSummaryResponse(
 
         Long leaseId,
+        Long tenantId,
         String leaseReference,
         String tenantName,
         String tenantImageUrl,

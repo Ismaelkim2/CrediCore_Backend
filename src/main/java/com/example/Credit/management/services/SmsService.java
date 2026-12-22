@@ -191,4 +191,69 @@ public class SmsService {
             );
         }
     }
+
+
+    // =========================================================
+// SEND TENANT COMMUNICATION SMS WITH DELIVERY RECEIPT
+// =========================================================
+
+    public String sendTenantMessageSms(
+            String phone,
+            String messageText
+    ) {
+
+        if (phone == null || phone.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Tenant phone number is required."
+            );
+        }
+
+        if (messageText == null || messageText.isBlank()) {
+            throw new IllegalArgumentException(
+                    "SMS message is required."
+            );
+        }
+
+        if (messageText.trim().length() > 1600) {
+            throw new IllegalArgumentException(
+                    "SMS message cannot exceed 1600 characters."
+            );
+        }
+
+        if (twilioNumber == null || twilioNumber.isBlank()) {
+            throw new IllegalStateException(
+                    "Twilio sender number is not configured."
+            );
+        }
+
+        String normalizedPhone = normalizePhone(phone);
+
+        try {
+
+            Message sentMessage = Message.creator(
+                    new PhoneNumber(normalizedPhone),
+                    new PhoneNumber(twilioNumber),
+                    messageText.trim()
+            ).create();
+
+            if (sentMessage.getSid() == null
+                    || sentMessage.getSid().isBlank()) {
+
+                throw new IllegalStateException(
+                        "Twilio did not return a message reference."
+                );
+            }
+
+            return sentMessage.getSid();
+
+        } catch (Exception ex) {
+
+            throw new IllegalStateException(
+                    "Twilio could not submit the tenant SMS: "
+                            + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
 }

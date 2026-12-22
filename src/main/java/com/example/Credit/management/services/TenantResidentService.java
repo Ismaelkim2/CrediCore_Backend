@@ -49,6 +49,7 @@ public class TenantResidentService {
     private final TenantResidentImageStorageService imageStorageService;
     private final TenantLeaseRepository tenantLeaseRepository;
     private final SendGridEmailService sendGridEmailService;
+    private final SmsService smsService;
 
     // =========================================================
     // VALIDATION CONSTANTS
@@ -111,13 +112,14 @@ public class TenantResidentService {
             TenantResidentRepository tenantResidentRepository,
             UserRepository userRepository,
             TenantResidentImageStorageService imageStorageService,
-            TenantLeaseRepository tenantLeaseRepository, SendGridEmailService sendGridEmailService) {
+            TenantLeaseRepository tenantLeaseRepository, SendGridEmailService sendGridEmailService, SmsService smsService) {
 
         this.tenantResidentRepository = tenantResidentRepository;
         this.userRepository = userRepository;
         this.imageStorageService = imageStorageService;
         this.tenantLeaseRepository = tenantLeaseRepository;
         this.sendGridEmailService = sendGridEmailService;
+        this.smsService = smsService;
     }
 
     // =========================================================
@@ -1446,6 +1448,74 @@ public class TenantResidentService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
                     "CrediCore could not send the email. " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    // =========================================================
+// SEND SMS TO TENANT
+// =========================================================
+
+    public String sendTenantSms(
+            Long tenantId,
+            String message,
+            String authenticatedEmail
+    ) {
+
+        User owner = getAuthenticatedOwner(authenticatedEmail);
+
+        // Retrieve the tenant within the authenticated owner's portfolio.
+        TenantResident tenant = findOwnedTenant(
+                tenantId,
+                owner.getId()
+        );
+
+        if (tenant.getPhoneNumber() == null
+                || tenant.getPhoneNumber().isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "This tenant does not have a registered phone number."
+            );
+        }
+
+        if (message == null || message.isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "SMS message is required."
+            );
+        }
+
+        if (message.trim().length() > 1600) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "SMS message cannot exceed 1600 characters."
+            );
+        }
+
+        try {
+
+            return smsService.sendTenantMessageSms(
+                    tenant.getPhoneNumber(),
+                    message.trim()
+            );
+
+        } catch (Exception ex) {
+
+            log.error(
+                    "Tenant SMS delivery failed. Tenant ID: {}, Owner ID: {}",
+                    tenantId,
+                    owner.getId(),
+                    ex
+            );
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "CrediCore could not send the SMS. "
+                            + ex.getMessage(),
                     ex
             );
         }

@@ -263,4 +263,58 @@ public class TenantResidentController {
             String message
 
     ) {}
+
+    // =========================================================
+// SEND SMS TO TENANT
+// POST /api/tenant/residents/{tenantId}/sms
+// =========================================================
+
+    @PostMapping("/{tenantId}/sms")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public TenantSmsResponse sendTenantSms(
+
+            @PathVariable Long tenantId,
+
+            @Valid @RequestBody TenantSmsRequest request,
+
+            Principal principal
+
+    ) {
+
+        String messageSid = tenantResidentService.sendTenantSms(
+                tenantId,
+                request.message(),
+                authenticatedEmail(principal)
+        );
+
+        return new TenantSmsResponse(
+                "ACCEPTED",
+                messageSid
+        );
+    }
+
+// =========================================================
+// TENANT SMS REQUEST
+// =========================================================
+
+    public record TenantSmsRequest(
+
+            @NotBlank(message = "SMS message is required.")
+            @Size(
+                    max = 1600,
+                    message = "SMS message cannot exceed 1600 characters."
+            )
+            String message
+
+    ) {}
+
+// =========================================================
+// TENANT SMS RESPONSE
+// =========================================================
+
+    public record TenantSmsResponse(
+            String status,
+            String messageSid
+    ) {}
+
 }

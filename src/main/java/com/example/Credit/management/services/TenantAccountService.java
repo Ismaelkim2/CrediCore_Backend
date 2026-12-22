@@ -79,9 +79,10 @@ public class TenantAccountService {
         return buildSummary(lease, owner.getId());
     }
 
-    // =========================================================
-    // BUILD TENANT ACCOUNT SUMMARY
-    // =========================================================
+
+// =========================================================
+// BUILD TENANT ACCOUNT SUMMARY
+// =========================================================
 
     private TenantAccountSummaryResponse buildSummary(
             TenantLease lease,
@@ -236,6 +237,12 @@ public class TenantAccountService {
 
         TenantResident tenant = lease.getTenant();
 
+        // Actual tenant resident database ID.
+        // This is different from the lease ID.
+        Long tenantId = tenant != null
+                ? tenant.getId()
+                : null;
+
         String tenantName = tenant != null
                 ? tenant.getFullName()
                 : "Unknown Tenant";
@@ -335,6 +342,7 @@ public class TenantAccountService {
 
                 // Account identification
                 lease.getId(),
+                tenantId,
                 leaseReference,
                 tenantName,
                 tenantImageUrl,
