@@ -110,8 +110,14 @@ public class SecurityConfig {
 
         config.setAllowedOrigins(List.of(
                 "http://localhost:4200",
+
+                // Previous deployments
                 "https://credit-management1.netlify.app",
-                "https://creditbank-frontend.onrender.com"
+                "https://creditbank-frontend.onrender.com",
+
+                // CrediCore production domains
+                "https://credicore.co.ke",
+                "https://www.credicore.co.ke"
         ));
 
         config.setAllowedMethods(List.of(
