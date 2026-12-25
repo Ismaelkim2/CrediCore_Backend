@@ -1,3 +1,4 @@
+
 package com.example.Credit.management.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,6 +12,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -34,17 +36,58 @@ public class SendGridEmailService {
 
     public SendGridEmailService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newHttpClient();
+
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
+    }
+
+    /*
+     * ============================================================
+     * GENERIC TRANSACTIONAL EMAIL
+     * Used by EmailServiceImpl and other general email workflows.
+     * ============================================================
+     */
+    public void sendTransactionalEmail(
+            String toEmail,
+            String subject,
+            String body
+    ) throws IOException {
+
+        if (toEmail == null || toEmail.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Recipient email address is required."
+            );
+        }
+
+        if (subject == null || subject.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Email subject is required."
+            );
+        }
+
+        if (body == null || body.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Email message is required."
+            );
+        }
+
+        sendEmail(
+                toEmail.trim(),
+                subject.trim(),
+                body
+        );
     }
 
     /*
      * ============================================================
      * OTP EMAIL
-     * Preserves the existing optional OTP email behaviour.
      * ============================================================
      */
-    public void sendOtpEmail(String toEmail, String otp)
-            throws IOException {
+    public void sendOtpEmail(
+            String toEmail,
+            String otp
+    ) throws IOException {
 
         if (toEmail == null || toEmail.isBlank()) {
             throw new IllegalArgumentException(
@@ -81,7 +124,6 @@ public class SendGridEmailService {
                 body
         );
     }
-
 
     /*
      * ============================================================
@@ -142,7 +184,6 @@ public class SendGridEmailService {
         );
     }
 
-
     /*
      * ============================================================
      * TENANT INVITATION EMAIL
@@ -198,9 +239,13 @@ public class SendGridEmailService {
                         + "CrediCore Property Management";
 
         try {
-            sendEmail(toEmail.trim(), subject, body);
+            sendEmail(
+                    toEmail.trim(),
+                    subject,
+                    body
+            );
 
-        } catch (Exception ex) {
+        } catch (IOException ex) {
             throw new IllegalStateException(
                     "Tenant invitation email could not be sent: "
                             + ex.getMessage(),
@@ -208,7 +253,6 @@ public class SendGridEmailService {
             );
         }
     }
-
 
     /*
      * ============================================================
@@ -272,7 +316,6 @@ public class SendGridEmailService {
         );
     }
 
-
     /*
      * ============================================================
      * CENTRAL RESEND EMAIL SENDER
@@ -293,7 +336,6 @@ public class SendGridEmailService {
         }
 
         try {
-
             Map<String, Object> payload = new LinkedHashMap<>();
 
             payload.put("from", fromEmail.trim());
@@ -310,6 +352,7 @@ public class SendGridEmailService {
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(RESEND_API_URL))
+                    .timeout(Duration.ofSeconds(30))
                     .header(
                             "Authorization",
                             "Bearer " + resendApiKey.trim()
@@ -387,7 +430,6 @@ public class SendGridEmailService {
         }
     }
 
-
     /*
      * ============================================================
      * RESEND CONFIGURATION CHECK
@@ -408,7 +450,6 @@ public class SendGridEmailService {
         return apiKey.startsWith("re_")
                 && !sender.isBlank();
     }
-
 
     /*
      * ============================================================
@@ -461,10 +502,11 @@ public class SendGridEmailService {
         );
     }
 
-
     /*
-     * Legacy method name retained for compatibility.
-     * This checks local configuration only; it does not send a test email.
+     * ============================================================
+     * LEGACY METHOD NAME RETAINED FOR COMPATIBILITY
+     * Checks configuration only; does not send a test email.
+     * ============================================================
      */
     @Deprecated
     public void testSendGridAuthentication() throws IOException {
