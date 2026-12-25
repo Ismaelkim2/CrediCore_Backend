@@ -3012,19 +3012,31 @@ public class AccountServiceImpl implements AccountService {
                 );
     }
 
-    // ============================================================
-    // SAVE
-    // ============================================================
-
     @Override
     @Transactional
-    public Account save(
-            Account account) {
+    public Account save(Account account) {
 
         if (account == null) {
-
             throw new IllegalArgumentException(
                     "Account cannot be null."
+            );
+        }
+
+        if (account.getId() != null) {
+
+            Account existingAccount = accountRepository.findById(account.getId())
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Account not found: " + account.getId()
+                    ));
+
+            if (account.getUser() == null) {
+                account.setUser(existingAccount.getUser());
+            }
+        }
+
+        if (account.getUser() == null) {
+            throw new IllegalArgumentException(
+                    "Account must be linked to a registered user before saving."
             );
         }
 
