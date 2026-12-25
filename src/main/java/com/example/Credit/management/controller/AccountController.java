@@ -3,6 +3,7 @@ import com.example.Credit.management.DTO.AccountDTO;
 import com.example.Credit.management.DTO.CustomerProfileDTO;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.AccountRepository;
+import com.example.Credit.management.Repository.UserRepository;
 import com.example.Credit.management.services.AccountService;
 import com.example.Credit.management.services.AccountServiceImpl;
 import com.example.Credit.management.services.AuthService;
@@ -47,12 +48,65 @@ public class AccountController {
     private AuthService authService;
 
     private final AccountRepository accountRepository;
+    private final UserRepository userRepository;
 
 
     private static final Logger logger = LoggerFactory.getLogger(AccountController.class);
 
-    public AccountController(AccountRepository accountRepository) {
+    public AccountController(AccountRepository accountRepository, UserRepository userRepository) {
         this.accountRepository = accountRepository;
+        this.userRepository = userRepository;
+    }
+
+
+    /**
+     * Resolves the registered customer who owns the account.
+     *
+     * National ID is checked first. Email is used as a fallback.
+     * If both identifiers match different users, account creation is rejected.
+     */
+    private User resolveAccountOwner(String nationalId, String email) {
+
+        Optional<User> userByNationalId = Optional.empty();
+        Optional<User> userByEmail = Optional.empty();
+
+        if (nationalId != null && !nationalId.isBlank()) {
+            userByNationalId = userRepository.findByNationalId(
+                    nationalId.trim()
+            );
+        }
+
+        if (email != null && !email.isBlank()) {
+            userByEmail = userRepository.findByEmail(
+                    email.trim()
+            );
+        }
+
+        if (userByNationalId.isPresent()
+                && userByEmail.isPresent()
+                && !Objects.equals(
+                userByNationalId.get().getId(),
+                userByEmail.get().getId()
+        )) {
+
+            throw new IllegalArgumentException(
+                    "The supplied national ID and email belong to different registered users."
+            );
+        }
+
+        Optional<User> finalUserByEmail = userByEmail;
+        User owner = userByNationalId.orElseGet(
+                () -> finalUserByEmail.orElse(null)
+        );
+
+        if (owner == null) {
+            throw new IllegalArgumentException(
+                    "No registered customer was found matching the supplied national ID or email. "
+                            + "Please register the customer before opening the account."
+            );
+        }
+
+        return owner;
     }
 
     // Search account by National ID
@@ -66,135 +120,109 @@ public class AccountController {
         return ResponseEntity.ok(accountService.toDTO(account));
     }
 
+
     @PostMapping(
             value = "/register",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE
     )
-    public ResponseEntity<?> createAccount(
 
-            // =====================================================
-            // CUSTOMER CATEGORY
-            // =====================================================
+
+    public ResponseEntity<?> createAccount(
 
             @RequestParam CustomerCategory customerCategory,
 
             @RequestParam(required = false) String modeOfOperation,
 
-            // =====================================================
             // INDIVIDUAL DETAILS
-            // =====================================================
-
             @RequestParam(required = false) String fullName,
-
             @RequestParam(required = false) String nationalId,
-
             @RequestParam(required = false) String gender,
 
             @RequestParam(required = false)
-            @DateTimeFormat(pattern="yyyy-MM-dd")
+            @DateTimeFormat(pattern = "yyyy-MM-dd")
             LocalDate dateOfBirth,
 
-            // =====================================================
             // CONTACT
-            // =====================================================
-
             @RequestParam(required = false) String phoneNumber,
-
             @RequestParam(required = false) String email,
-
-
-
             @RequestParam(required = false) String residentialAddress,
-
             @RequestParam(required = false) String city,
-
             @RequestParam(required = false) String county,
 
-            // =====================================================
             // EMPLOYMENT
-            // =====================================================
-
             @RequestParam(required = false) String employmentStatus,
-
             @RequestParam(required = false) String employerName,
-
             @RequestParam(required = false) String businessType,
-
             @RequestParam(required = false) String businessLocation,
-
             @RequestParam(required = false) Double monthlyIncome,
-
             @RequestParam(required = false) Double monthlyExpenses,
-
             @RequestParam(required = false) String sourceOfFunds,
 
-            // =====================================================
             // ACCOUNT
-            // =====================================================
-
             @RequestParam(required = false) String accountType,
 
-            // =====================================================
             // ORGANIZATION
-            // =====================================================
-
             @RequestParam(required = false) String organizationName,
-
             @RequestParam(required = false) String registrationNumber,
 
             @RequestParam(required = false)
-            @DateTimeFormat(pattern="yyyy-MM-dd")
+            @DateTimeFormat(pattern = "yyyy-MM-dd")
             LocalDate registrationDate,
 
             @RequestParam(required = false) String kraPin,
-
             @RequestParam(required = false) String industry,
-
             @RequestParam(required = false) String website,
-
             @RequestParam(required = false) String postalAddress,
-
             @RequestParam(required = false) String country,
-
             @RequestParam(required = false) Double annualTurnover,
-
             @RequestParam(required = false) Double authorizedCapital,
-
             @RequestParam(required = false) Integer numberOfEmployees,
-
             @RequestParam(required = false) String operatingLicenseNumber,
-
             @RequestParam(required = false) String boardResolutionNumber,
-
             @RequestParam(required = false) String constitutionNumber,
-
             @RequestParam(required = false) String trustDeedNumber,
-
             @RequestParam(required = false) String certificateNumber,
 
-            // =====================================================
             // NEXT OF KIN
-            // =====================================================
-
             @RequestParam(required = false) String nextOfKinName,
-
             @RequestParam(required = false) String nextOfKinPhone,
-
             @RequestParam(required = false) String nextOfKinRelationship,
 
-            // =====================================================
             // IMAGE
-            // =====================================================
+            @RequestParam(required = false) MultipartFile image
 
-
-            @RequestParam(required = false)
-            MultipartFile image
     ) {
 
         try {
 
+            // =====================================================
+            // VALIDATE CUSTOMER CATEGORY
+            // =====================================================
+
+            if (customerCategory == null) {
+                throw new IllegalArgumentException(
+                        "Customer category is required."
+                );
+            }
+
+            // =====================================================
+            // RESOLVE ACTUAL CUSTOMER / ACCOUNT OWNER
+            // =====================================================
+
+            User accountOwner = resolveAccountOwner(
+                    nationalId,
+                    email
+            );
+
+            // =====================================================
+            // CREATE ACCOUNT
+            // =====================================================
+
             Account account = new Account();
+
+            // CRITICAL: establish mandatory User relationship
+            account.setUser(accountOwner);
 
             // =====================================================
             // CATEGORY
@@ -202,12 +230,14 @@ public class AccountController {
 
             account.setCustomerCategory(customerCategory);
 
-            if (modeOfOperation != null && !modeOfOperation.isBlank()) {
+            if (modeOfOperation != null
+                    && !modeOfOperation.isBlank()) {
 
                 account.setModeOfOperation(
-                        ModeOfOperation.valueOf(modeOfOperation)
+                        ModeOfOperation.valueOf(
+                                modeOfOperation.trim().toUpperCase(Locale.ROOT)
+                        )
                 );
-
             }
 
             // =====================================================
@@ -223,16 +253,8 @@ public class AccountController {
             // CONTACT
             // =====================================================
 
-            if (customerCategory == CustomerCategory.INDIVIDUAL) {
-
-                account.setPhoneNumber(phoneNumber);
-                account.setEmail(email);
-                account.setResidentialAddress(residentialAddress);
-                account.setCity(city);
-                account.setCounty(county);
-
-            }
-
+            account.setPhoneNumber(phoneNumber);
+            account.setEmail(email);
             account.setResidentialAddress(residentialAddress);
             account.setCity(city);
             account.setCounty(county);
@@ -291,7 +313,6 @@ public class AccountController {
                 );
 
                 account.setImageUrl(imageUrl);
-
             }
 
             // =====================================================
@@ -300,15 +321,26 @@ public class AccountController {
 
             Account saved = accountService.createAccount(account);
 
-            return ResponseEntity.ok(Map.of(
-                    "status", "SUCCESS",
-                    "message", "Account opened successfully.",
-                    "account", accountService.toDTO(saved)
-            ));
+            logger.info(
+                    "Account successfully created. Account ID: {}, Owner User ID: {}",
+                    saved.getId(),
+                    accountOwner.getId()
+            );
 
-        } catch (Exception ex) {
+            return ResponseEntity.ok(
+                    Map.of(
+                            "status", "SUCCESS",
+                            "message", "Account opened successfully.",
+                            "account", accountService.toDTO(saved)
+                    )
+            );
 
-            logger.error(ex.getMessage(), ex);
+        } catch (IllegalArgumentException ex) {
+
+            logger.warn(
+                    "Account registration validation failed: {}",
+                    ex.getMessage()
+            );
 
             return ResponseEntity.badRequest().body(
                     Map.of(
@@ -317,9 +349,24 @@ public class AccountController {
                     )
             );
 
-        }
+        } catch (Exception ex) {
 
+            logger.error(
+                    "Failed to create account",
+                    ex
+            );
+
+            return ResponseEntity.status(
+                    HttpStatus.INTERNAL_SERVER_ERROR
+            ).body(
+                    Map.of(
+                            "status", "FAILED",
+                            "message", "Account creation failed. Please try again."
+                    )
+            );
+        }
     }
+
 
 
     // ============================================================
