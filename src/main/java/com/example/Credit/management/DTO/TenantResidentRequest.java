@@ -1,6 +1,4 @@
-
 package com.example.Credit.management.DTO;
-
 import com.example.Credit.management.Model.TenantResident;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -10,12 +8,16 @@ import jakarta.validation.constraints.Size;
 
 public record TenantResidentRequest(
 
+        // =========================================================
         // TENANT FULL NAME
+        // Requires at least two names.
+        // =========================================================
+
         @NotBlank(message = "Tenant full name is required.")
         @Size(
                 min = 5,
                 max = 120,
-                message = "Full name must be between 5 and 120 characters."
+                message = "Tenant full name must be between 5 and 120 characters."
         )
         @Pattern(
                 regexp = "^[\\p{L}]+(?:[ '\\-’][\\p{L}]+)+$",
@@ -23,11 +25,17 @@ public record TenantResidentRequest(
         )
         String fullName,
 
+        // =========================================================
         // IDENTIFICATION TYPE
+        // =========================================================
+
         @NotNull(message = "Identification type is required.")
         TenantResident.IdentificationType identificationType,
 
+        // =========================================================
         // IDENTIFICATION NUMBER
+        // =========================================================
+
         @NotBlank(message = "Identification number is required.")
         @Size(
                 min = 5,
@@ -40,11 +48,16 @@ public record TenantResidentRequest(
         )
         String identificationNumber,
 
+        // =========================================================
         // TENANT PHONE NUMBER
+        // Supports Kenyan mobile numbers:
+        // 0712345678, 0112345678, +254712345678, +254112345678
+        // =========================================================
+
         @NotBlank(message = "Tenant phone number is required.")
         @Size(
                 max = 25,
-                message = "Phone number cannot exceed 25 characters."
+                message = "Tenant phone number cannot exceed 25 characters."
         )
         @Pattern(
                 regexp = "^(?:0[17][0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3}|\\+254[17][0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3})$",
@@ -52,7 +65,11 @@ public record TenantResidentRequest(
         )
         String phoneNumber,
 
-        // EMAIL ADDRESS - OPTIONAL, BUT MUST BE VALID WHEN PROVIDED
+        // =========================================================
+        // EMAIL ADDRESS
+        // Optional, but must be valid when provided.
+        // =========================================================
+
         @Size(
                 max = 254,
                 message = "Email address cannot exceed 254 characters."
@@ -62,27 +79,38 @@ public record TenantResidentRequest(
         )
         String email,
 
+        // =========================================================
         // PHYSICAL / POSTAL ADDRESS
+        // =========================================================
+
         @Size(
                 max = 250,
                 message = "Address cannot exceed 250 characters."
         )
         String address,
 
+        // =========================================================
         // EMERGENCY CONTACT NAME
+        // Supports one or multiple names.
+        // Examples: Cherono, Mary Cherono, Mary-Jane Cherono.
+        // =========================================================
+
         @NotBlank(message = "Emergency contact name is required.")
         @Size(
-                min = 5,
+                min = 2,
                 max = 120,
-                message = "Emergency contact name must be between 5 and 120 characters."
+                message = "Emergency contact name must be between 2 and 120 characters."
         )
         @Pattern(
-                regexp = "^[\\p{L}]+(?:[ '\\-’][\\p{L}]+)+$",
-                message = "Enter the emergency contact's full name using at least two names."
+                regexp = "^[\\p{L}]+(?:[ '\\-’][\\p{L}]+)*$",
+                message = "Enter a valid emergency contact name. Numbers and special characters are not allowed."
         )
         String emergencyContactName,
 
-        // EMERGENCY CONTACT PHONE
+        // =========================================================
+        // EMERGENCY CONTACT PHONE NUMBER
+        // =========================================================
+
         @NotBlank(message = "Emergency contact phone number is required.")
         @Size(
                 max = 25,
@@ -94,10 +122,13 @@ public record TenantResidentRequest(
         )
         String emergencyContactPhone,
 
+        // =========================================================
         // ADDITIONAL NOTES
+        // =========================================================
+
         @Size(
                 max = 2000,
-                message = "Notes cannot exceed 2000 characters."
+                message = "Additional notes cannot exceed 2000 characters."
         )
         String notes
 
