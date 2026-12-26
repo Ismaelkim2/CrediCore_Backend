@@ -1,5 +1,6 @@
 
 package com.example.Credit.management.services;
+
 import com.example.Credit.management.DTO.TenantReminderDeliveryReportResponse;
 import com.example.Credit.management.Model.Role;
 import com.example.Credit.management.Model.TenantReminder;
@@ -117,6 +118,10 @@ public class TenantReminderDeliveryReportService {
 
         validateFilters(tenantId, fromDate, toDate);
 
+        /*
+         * Administrators can view reports across all creators.
+         * Tenant agents can only view reminders they created.
+         */
         String createdBy = isAdmin(currentUser)
                 ? null
                 : currentUser.getEmail();
@@ -133,8 +138,13 @@ public class TenantReminderDeliveryReportService {
                 )
         );
 
+        /*
+         * Dynamic Criteria query:
+         * Null filters are excluded instead of being passed
+         * into nullable JPQL expressions.
+         */
         Page<TenantReminder> reminders =
-                reminderRepository.searchDeliveryReports(
+                reminderRepository.searchDeliveryReportsDynamic(
                         createdBy,
                         status,
                         channel,
@@ -153,7 +163,10 @@ public class TenantReminderDeliveryReportService {
             );
         }
 
-        // Fetch all tenant records in one database operation.
+        // =================================================
+        // FETCH TENANTS IN ONE DATABASE OPERATION
+        // =================================================
+
         List<Long> tenantIds = reminders.getContent()
                 .stream()
                 .map(TenantReminder::getTenantId)
@@ -169,6 +182,10 @@ public class TenantReminderDeliveryReportService {
                                 Function.identity(),
                                 (first, second) -> first
                         ));
+
+        // =================================================
+        // MAP REPORT RESPONSES
+        // =================================================
 
         List<TenantReminderDeliveryReportResponse> reportRows =
                 reminders.getContent()
@@ -204,42 +221,88 @@ public class TenantReminderDeliveryReportService {
 
         validateFilters(tenantId, fromDate, toDate);
 
+        /*
+         * Apply the same creator restrictions to every
+         * dashboard count.
+         */
         String createdBy = isAdmin(currentUser)
                 ? null
                 : currentUser.getEmail();
 
-        long total = reminderRepository.countDeliveryReports(
-                createdBy,
-                fromDate,
-                toDate,
-                tenantId
-        );
+        long total =
+                reminderRepository.countDeliveryReportsDynamic(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId
+                );
 
         return new DeliveryReportSummary(
                 total,
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.PENDING),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.SCHEDULED),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.PENDING
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.PROCESSING),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.SCHEDULED
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.SENT),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.PROCESSING
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.DELIVERED),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.SENT
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.FAILED),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.DELIVERED
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.CANCELLED),
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.FAILED
+                ),
 
-                count(createdBy, fromDate, toDate, tenantId,
-                        TenantReminder.ReminderStatus.FOLLOWED_UP)
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.CANCELLED
+                ),
+
+                count(
+                        createdBy,
+                        fromDate,
+                        toDate,
+                        tenantId,
+                        TenantReminder.ReminderStatus.FOLLOWED_UP
+                )
         );
     }
 
@@ -255,7 +318,7 @@ public class TenantReminderDeliveryReportService {
             TenantReminder.ReminderStatus status
     ) {
 
-        return reminderRepository.countDeliveryReportsByStatus(
+        return reminderRepository.countDeliveryReportsByStatusDynamic(
                 createdBy,
                 fromDate,
                 toDate,
@@ -281,7 +344,8 @@ public class TenantReminderDeliveryReportService {
             );
         }
 
-        if (fromDate != null && toDate != null
+        if (fromDate != null
+                && toDate != null
                 && fromDate.isAfter(toDate)) {
 
             throw new ResponseStatusException(

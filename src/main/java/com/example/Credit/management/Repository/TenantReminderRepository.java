@@ -1,6 +1,4 @@
-
 package com.example.Credit.management.Repository;
-
 import com.example.Credit.management.Model.TenantReminder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -9,15 +7,19 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
-
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
-public interface TenantReminderRepository extends JpaRepository<TenantReminder, Long> {
+public interface TenantReminderRepository
+        extends JpaRepository<TenantReminder, Long>,
+        TenantReminderReportRepositoryCustom {
 
-    Optional<TenantReminder> findByIdAndCreatedBy(Long id, String createdBy);
+    Optional<TenantReminder> findByIdAndCreatedBy(
+            Long id,
+            String createdBy
+    );
 
     boolean existsByIdempotencyKey(String idempotencyKey);
 
@@ -57,7 +59,9 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             @Param("status") TenantReminder.ReminderStatus status
     );
 
-    Page<TenantReminder> findAllByOrderByCreatedAtDesc(Pageable pageable);
+    Page<TenantReminder> findAllByOrderByCreatedAtDesc(
+            Pageable pageable
+    );
 
     List<TenantReminder> findByTypeAndDueDateBetweenOrderByDueDateAscScheduledAtAsc(
             TenantReminder.ReminderType type,
@@ -65,7 +69,10 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             LocalDate to
     );
 
+    // =====================================================
     // ATOMIC DELIVERY CLAIM
+    // =====================================================
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""
@@ -88,7 +95,10 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             @Param("maxAttempts") int maxAttempts
     );
 
+    // =====================================================
     // RECOVER ABANDONED REMINDERS THAT CAN STILL BE RETRIED
+    // =====================================================
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""
@@ -111,7 +121,10 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             @Param("maxAttempts") int maxAttempts
     );
 
-    // RECOVER ABANDONED REMINDERS THAT HAVE EXHAUSTED ALL RETRIES
+    // =====================================================
+    // RECOVER ABANDONED REMINDERS THAT HAVE EXHAUSTED RETRIES
+    // =====================================================
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""
@@ -134,12 +147,18 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             @Param("maxAttempts") int maxAttempts
     );
 
+    // =====================================================
+    // MAINTENANCE REMINDER LOOKUPS
+    // =====================================================
+
     Optional<TenantReminder> findFirstByMaintenanceTaskIdAndStatusNotOrderByCreatedAtDesc(
             Long maintenanceTaskId,
             TenantReminder.ReminderStatus status
     );
 
-    List<TenantReminder> findByMaintenanceTaskIdOrderByDueDateAsc(Long maintenanceTaskId);
+    List<TenantReminder> findByMaintenanceTaskIdOrderByDueDateAsc(
+            Long maintenanceTaskId
+    );
 
     Optional<TenantReminder> findByMaintenanceTaskIdAndDueDate(
             Long maintenanceTaskId,
@@ -156,56 +175,11 @@ public interface TenantReminderRepository extends JpaRepository<TenantReminder, 
             Long maintenanceTaskId
     );
 
-    // DELIVERY REPORTS
-    @Query("""
-        SELECT r FROM TenantReminder r
-        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
-          AND (:status IS NULL OR r.status = :status)
-          AND (:channel IS NULL OR r.channel = :channel)
-          AND (:type IS NULL OR r.type = :type)
-          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
-          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
-          AND (:toDate IS NULL OR r.createdAt <= :toDate)
-        ORDER BY r.createdAt DESC
-        """)
-    Page<TenantReminder> searchDeliveryReports(
-            @Param("createdBy") String createdBy,
-            @Param("status") TenantReminder.ReminderStatus status,
-            @Param("channel") TenantReminder.ReminderChannel channel,
-            @Param("type") TenantReminder.ReminderType type,
-            @Param("tenantId") Long tenantId,
-            @Param("fromDate") LocalDateTime fromDate,
-            @Param("toDate") LocalDateTime toDate,
-            Pageable pageable
-    );
-
-    @Query("""
-        SELECT COUNT(r) FROM TenantReminder r
-        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
-          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
-          AND (:toDate IS NULL OR r.createdAt <= :toDate)
-          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
-        """)
-    long countDeliveryReports(
-            @Param("createdBy") String createdBy,
-            @Param("fromDate") LocalDateTime fromDate,
-            @Param("toDate") LocalDateTime toDate,
-            @Param("tenantId") Long tenantId
-    );
-
-    @Query("""
-        SELECT COUNT(r) FROM TenantReminder r
-        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
-          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
-          AND (:toDate IS NULL OR r.createdAt <= :toDate)
-          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
-          AND r.status = :status
-        """)
-    long countDeliveryReportsByStatus(
-            @Param("createdBy") String createdBy,
-            @Param("fromDate") LocalDateTime fromDate,
-            @Param("toDate") LocalDateTime toDate,
-            @Param("tenantId") Long tenantId,
-            @Param("status") TenantReminder.ReminderStatus status
-    );
+    /*
+     * DELIVERY REPORT QUERIES
+     *
+     * Implemented by TenantReminderReportRepositoryCustomImpl.
+     * Dynamic Criteria predicates avoid nullable JPQL parameters
+     * that PostgreSQL cannot reliably type when their values are null.
+     */
 }
