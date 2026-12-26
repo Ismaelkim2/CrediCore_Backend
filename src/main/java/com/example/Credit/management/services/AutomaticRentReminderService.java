@@ -53,11 +53,8 @@ public class AutomaticRentReminderService {
     /**
      * Creates missing rent reminders for eligible outstanding charges.
      *
-     * Existing idempotency keys are preserved.
-     *
-     * New automatic reminders use the lease owner's email
-     * as the canonical key identity, so ADMIN and the owning
-     * TENANT_AGENT share the same key.
+     * Each delivery channel has an independent idempotency identity.
+     * Existing legacy keys are still recognized using their stored channel.
      */
     @Transactional
     public int generate(
@@ -76,9 +73,10 @@ public class AutomaticRentReminderService {
 
         String authenticatedActor = actor.trim();
 
-        if (channel == null) {
-            channel = TenantReminder.ReminderChannel.IN_APP;
-        }
+        TenantReminder.ReminderChannel selectedChannel =
+                channel == null
+                        ? TenantReminder.ReminderChannel.IN_APP
+                        : channel;
 
         String normalizedCategory = category == null
                 ? "ALL"
@@ -126,35 +124,31 @@ public class AutomaticRentReminderService {
             String ownerEmail = lease.getOwner().getEmail().trim();
 
             /*
-             * Check existing records created under both:
-             * 1. The current actor's email.
-             * 2. The actual lease owner's email.
+             * Preserve compatibility with legacy keys.
              *
-             * Check all legacy categories because a charge
-             * may have moved from DUE_SOON to OVERDUE.
+             * An existing reminder blocks generation only when
+             * its stored delivery channel matches the requested channel.
              */
-            if (alreadyGenerated(
+            if (alreadyGeneratedForChannel(
                     authenticatedActor,
                     ownerEmail,
-                    candidate.chargeId()
+                    candidate.chargeId(),
+                    selectedChannel
             )) {
                 continue;
             }
 
             /*
-             * New keys use the lease owner's email.
-             * This allows ADMIN and the owning agent to share
-             * the same idempotency key going forward.
+             * New keys include the delivery channel.
+             * The database unique constraint remains in place.
              */
-            String idempotencyKey = buildIdempotencyKey(
+            String idempotencyKey = buildChannelIdempotencyKey(
                     ownerEmail,
                     candidate.chargeId(),
-                    normalizedCategory
+                    normalizedCategory,
+                    selectedChannel
             );
 
-            /*
-             * Final check before creation.
-             */
             if (reminderRepository.existsByIdempotencyKey(
                     idempotencyKey
             )) {
@@ -203,25 +197,20 @@ public class AutomaticRentReminderService {
 
             CreateTenantReminderRequest request =
                     new CreateTenantReminderRequest(
-                            candidate.tenantId(),          // tenantId
-                            null,                          // propertyId
-                            null,                          // unitId
-                            null,                          // maintenanceTaskId
-                            title,                         // title
-                            message,                       // message
-                            type,                          // reminder type
-                            channel,                       // channel
-                            candidate.dueDate(),           // dueDate
-                            candidate.outstandingAmount(), // amount
-                            null,                          // scheduledAt
-                            idempotencyKey                 // idempotencyKey
+                            candidate.tenantId(),
+                            null,
+                            null,
+                            null,
+                            title,
+                            message,
+                            type,
+                            selectedChannel,
+                            candidate.dueDate(),
+                            candidate.outstandingAmount(),
+                            null,
+                            idempotencyKey
                     );
 
-            /*
-             * Preserve the authenticated actor as createdBy.
-             * The canonical idempotency identity does not
-             * change the reminder's audit ownership.
-             */
             reminderService.create(request, authenticatedActor);
 
             created++;
@@ -231,12 +220,16 @@ public class AutomaticRentReminderService {
     }
 
     /**
-     * Checks legacy idempotency keys without modifying them.
+     * Checks legacy idempotency keys for this rent charge.
+     *
+     * Legacy keys did not include the channel. We therefore retrieve
+     * the existing record and compare its actual stored channel.
      */
-    private boolean alreadyGenerated(
+    private boolean alreadyGeneratedForChannel(
             String actor,
             String ownerEmail,
-            Long chargeId
+            Long chargeId,
+            TenantReminder.ReminderChannel requestedChannel
     ) {
 
         for (String category : LEGACY_CATEGORIES) {
@@ -247,7 +240,7 @@ public class AutomaticRentReminderService {
                     category
             );
 
-            if (reminderRepository.existsByIdempotencyKey(ownerKey)) {
+            if (existsForChannel(ownerKey, requestedChannel)) {
                 return true;
             }
 
@@ -259,7 +252,7 @@ public class AutomaticRentReminderService {
                         category
                 );
 
-                if (reminderRepository.existsByIdempotencyKey(actorKey)) {
+                if (existsForChannel(actorKey, requestedChannel)) {
                     return true;
                 }
             }
@@ -268,9 +261,45 @@ public class AutomaticRentReminderService {
         return false;
     }
 
+    private boolean existsForChannel(
+            String idempotencyKey,
+            TenantReminder.ReminderChannel requestedChannel
+    ) {
+
+        return reminderRepository.findByIdempotencyKey(idempotencyKey)
+                .map(existing ->
+                        existing.getChannel() == requestedChannel
+                )
+                .orElse(false);
+    }
+
     /**
-     * Keep this formula unchanged for compatibility
-     * with previously generated idempotency records.
+     * New idempotency keys include the channel.
+     *
+     * The original key formula is retained separately below
+     * for backwards compatibility with existing database records.
+     */
+    private String buildChannelIdempotencyKey(
+            String actor,
+            Long chargeId,
+            String category,
+            TenantReminder.ReminderChannel channel
+    ) {
+
+        String raw = actor.trim()
+                + "|rent-charge|"
+                + chargeId
+                + "|"
+                + category.trim().toUpperCase(Locale.ROOT)
+                + "|channel|"
+                + channel.name();
+
+        return "rent-" + sha256(raw);
+    }
+
+    /**
+     * Original legacy key formula.
+     * Do not change: existing database records depend on it.
      */
     private String buildIdempotencyKey(
             String actor,

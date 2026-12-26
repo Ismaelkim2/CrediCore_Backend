@@ -23,6 +23,8 @@ public interface TenantReminderRepository
 
     boolean existsByIdempotencyKey(String idempotencyKey);
 
+    Optional<TenantReminder> findByIdempotencyKey(String idempotencyKey);
+
     Page<TenantReminder> findByCreatedByOrderByCreatedAtDesc(
             String createdBy,
             Pageable pageable
