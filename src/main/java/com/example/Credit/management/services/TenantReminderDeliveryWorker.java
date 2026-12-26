@@ -5,7 +5,6 @@ import com.example.Credit.management.Model.TenantReminder;
 import com.example.Credit.management.Model.TenantResident;
 import com.example.Credit.management.Repository.TenantReminderRepository;
 import com.example.Credit.management.Repository.TenantResidentRepository;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,15 +55,7 @@ public class TenantReminderDeliveryWorker {
         this.provider = provider;
     }
 
-    /**
-     * Automatically processes eligible tenant reminders.
-     *
-     * EMAIL reminders use the registered tenant email address.
-     * SMS and IN_APP reminders use the configured delivery provider.
-     */
-    @Scheduled(
-            fixedDelayString = "${tenant.reminders.delivery.delay-ms:30000}"
-    )
+    @Scheduled(fixedDelayString = "${tenant.reminders.delivery.delay-ms:30000}")
     public void processReadyReminders() {
 
         if (!deliveryEnabled) {
@@ -76,52 +67,50 @@ public class TenantReminderDeliveryWorker {
         ReminderDeliveryProvider deliveryProvider =
                 provider.getIfAvailable();
 
-        List<TenantReminder> ready;
+        List<TenantReminder> readyReminders;
 
         try {
-            ready = reminderRepository.findReadyForProcessing(
+            readyReminders = reminderRepository.findReadyForProcessing(
                     ELIGIBLE_STATUSES,
                     LocalDateTime.now(),
                     TenantReminder.ReminderType.CALENDAR,
                     PageRequest.of(0, BATCH_SIZE)
             );
-
-        } catch (Exception exception) {
-            log.error("Unable to retrieve pending tenant reminders.", exception);
+        } catch (Exception ex) {
+            log.error("Unable to load ready tenant reminders.", ex);
             return;
         }
 
-        if (ready == null || ready.isEmpty()) {
+        if (readyReminders == null || readyReminders.isEmpty()) {
             return;
         }
 
         log.info(
                 "Processing {} eligible tenant reminders.",
-                ready.size()
+                readyReminders.size()
         );
 
-        for (TenantReminder reminder : ready) {
-
-            if (reminder == null || reminder.getId() == null) {
-                continue;
-            }
-
+        for (TenantReminder reminder : readyReminders) {
             try {
                 processOne(reminder.getId(), deliveryProvider);
-
-            } catch (Exception exception) {
+            } catch (Exception ex) {
                 log.error(
                         "Unexpected error processing tenant reminder id={}",
                         reminder.getId(),
-                        exception
+                        ex
                 );
             }
         }
     }
 
     /**
-     * Recovers reminders interrupted by an application crash
-     * or unexpected worker shutdown.
+     * Recovers reminders left in PROCESSING after an interrupted delivery.
+     *
+     * Retryable reminders receive nextAttemptAt = now.
+     * Exhausted reminders receive nextAttemptAt = null.
+     *
+     * These are separate typed database updates to avoid PostgreSQL
+     * interpreting a JPQL CASE expression as text.
      */
     private void recoverAbandonedReminders() {
 
@@ -135,44 +124,50 @@ public class TenantReminderDeliveryWorker {
         LocalDateTime cutoff = now.minusMinutes(timeoutMinutes);
 
         try {
+            int retryableCount =
+                    reminderRepository.recoverRetryableAbandonedReminders(
+                            TenantReminder.ReminderStatus.PROCESSING,
+                            TenantReminder.ReminderStatus.FAILED,
+                            cutoff,
+                            now,
+                            MAX_ATTEMPTS
+                    );
 
-            int recovered = reminderRepository.recoverAbandonedReminders(
-                    TenantReminder.ReminderStatus.PROCESSING,
-                    TenantReminder.ReminderStatus.FAILED,
-                    cutoff,
-                    now,
-                    MAX_ATTEMPTS
-            );
+            int exhaustedCount =
+                    reminderRepository.recoverExhaustedAbandonedReminders(
+                            TenantReminder.ReminderStatus.PROCESSING,
+                            TenantReminder.ReminderStatus.FAILED,
+                            cutoff,
+                            now,
+                            MAX_ATTEMPTS
+                    );
 
-            if (recovered > 0) {
+            int totalRecovered = retryableCount + exhaustedCount;
+
+            if (totalRecovered > 0) {
                 log.warn(
-                        "Recovered {} abandoned tenant reminders.",
-                        recovered
+                        "Recovered {} abandoned tenant reminders. Retryable={}, exhausted={}.",
+                        totalRecovered,
+                        retryableCount,
+                        exhaustedCount
                 );
             }
 
-        } catch (Exception exception) {
-
+        } catch (Exception ex) {
             log.error(
-                    "Failed to recover abandoned tenant reminders.",
-                    exception
+                    "Unable to recover abandoned tenant reminders.",
+                    ex
             );
         }
     }
 
-    /**
-     * Atomically claims and processes one reminder.
-     *
-     * The external email/SMS provider call happens after the claim,
-     * outside the database claim operation.
-     */
-    public void processOne(
+    public TenantReminder processOne(
             Long reminderId,
             ReminderDeliveryProvider deliveryProvider
     ) {
 
         if (reminderId == null) {
-            return;
+            return null;
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -185,90 +180,88 @@ public class TenantReminderDeliveryWorker {
                 MAX_ATTEMPTS
         );
 
-        if (claimed != 1) {
+        if (claimed == 0) {
             log.debug(
-                    "Reminder was not claimed; it may already be processing or completed. id={}",
+                    "Tenant reminder id={} was not claimed; it may already be processing, unavailable, or exhausted.",
                     reminderId
             );
-            return;
+            return null;
         }
 
-        // Reload because JPQL bulk updates bypass the JPA persistence context.
-        TenantReminder reminder = reminderRepository.findById(reminderId)
+        TenantReminder reminder = reminderRepository
+                .findById(reminderId)
                 .orElse(null);
 
         if (reminder == null) {
             log.error(
-                    "Claimed reminder could not be reloaded. id={}",
+                    "Claimed tenant reminder id={} could not be reloaded.",
                     reminderId
             );
-            return;
+            return null;
         }
 
         try {
-
             deliverReminder(reminder, deliveryProvider);
 
-            // Provider acceptance means SENT, not necessarily DELIVERED.
             reminder.setStatus(TenantReminder.ReminderStatus.SENT);
             reminder.setLastError(null);
             reminder.setNextAttemptAt(null);
 
             log.info(
-                    "Tenant reminder successfully accepted for delivery. id={}, channel={}",
-                    reminder.getId(),
-                    reminder.getChannel()
+                    "Tenant reminder successfully sent. id={}, attempt={}",
+                    reminderId,
+                    reminder.getAttemptCount()
             );
 
-        } catch (Exception exception) {
+        } catch (Exception ex) {
 
             int attempts = reminder.getAttemptCount();
 
+            String errorMessage = truncate(
+                    ex.getMessage() == null
+                            ? ex.getClass().getSimpleName()
+                            : ex.getMessage(),
+                    1000
+            );
+
             reminder.setStatus(TenantReminder.ReminderStatus.FAILED);
-
-            String errorMessage = exception.getMessage() == null
-                    ? "Reminder delivery failed."
-                    : exception.getMessage();
-
-            reminder.setLastError(truncate(errorMessage, 1000));
+            reminder.setLastError(errorMessage);
 
             if (attempts >= MAX_ATTEMPTS) {
 
                 reminder.setNextAttemptAt(null);
 
                 log.error(
-                        "Tenant reminder exhausted all delivery attempts. id={}, attempts={}",
-                        reminder.getId(),
-                        attempts
+                        "Tenant reminder delivery exhausted all attempts. id={}, attempt={}",
+                        reminderId,
+                        attempts,
+                        ex
                 );
 
             } else {
 
-                long delayMinutes = Math.min(
+                long retryDelayMinutes = Math.min(
                         360,
                         1L << Math.min(attempts, 8)
                 );
 
                 reminder.setNextAttemptAt(
-                        LocalDateTime.now().plusMinutes(delayMinutes)
+                        LocalDateTime.now().plusMinutes(retryDelayMinutes)
                 );
 
                 log.warn(
                         "Tenant reminder delivery failed. id={}, attempt={}, nextRetryMinutes={}",
-                        reminder.getId(),
+                        reminderId,
                         attempts,
-                        delayMinutes
+                        retryDelayMinutes,
+                        ex
                 );
             }
-
         }
 
-        reminderRepository.save(reminder);
+        return reminderRepository.save(reminder);
     }
 
-    /**
-     * Routes reminders to the correct delivery channel.
-     */
     private void deliverReminder(
             TenantReminder reminder,
             ReminderDeliveryProvider deliveryProvider
@@ -276,7 +269,7 @@ public class TenantReminderDeliveryWorker {
 
         if (reminder.getChannel() == null) {
             throw new IllegalStateException(
-                    "Reminder delivery channel has not been specified."
+                    "Tenant reminder has no delivery channel."
             );
         }
 
@@ -291,7 +284,8 @@ public class TenantReminderDeliveryWorker {
 
                 if (deliveryProvider == null) {
                     throw new IllegalStateException(
-                            "No SMS/IN_APP reminder delivery provider is configured."
+                            "No tenant reminder delivery provider is configured for "
+                                    + reminder.getChannel()
                     );
                 }
 
@@ -300,42 +294,34 @@ public class TenantReminderDeliveryWorker {
 
             default:
                 throw new IllegalStateException(
-                        "Unsupported reminder delivery channel: "
+                        "Unsupported tenant reminder channel: "
                                 + reminder.getChannel()
                 );
         }
     }
 
-    /**
-     * Resolves the tenant's registered email from the backend database
-     * and sends the reminder through the existing Resend integration.
-     *
-     * The email address is never accepted from the frontend.
-     */
-    private void sendEmailReminder(TenantReminder reminder)
-            throws Exception {
+    private void sendEmailReminder(
+            TenantReminder reminder
+    ) throws Exception {
 
         if (reminder.getTenantId() == null) {
             throw new IllegalStateException(
-                    "Cannot send email: reminder has no associated tenant."
+                    "Cannot send tenant reminder email: tenant ID is missing."
             );
         }
 
         TenantResident tenant = tenantResidentRepository
                 .findById(reminder.getTenantId())
                 .orElseThrow(() -> new IllegalStateException(
-                        "Cannot send email: tenant "
-                                + reminder.getTenantId()
-                                + " was not found."
+                        "Tenant not found for reminder ID "
+                                + reminder.getId()
                 ));
 
         String recipientEmail = tenant.getEmail();
 
         if (recipientEmail == null || recipientEmail.isBlank()) {
             throw new IllegalStateException(
-                    "Cannot send reminder: tenant "
-                            + tenant.getFullName()
-                            + " has no registered email address."
+                    "Tenant does not have a registered email address."
             );
         }
 
@@ -349,16 +335,9 @@ public class TenantReminderDeliveryWorker {
 
         if (message == null || message.isBlank()) {
             throw new IllegalStateException(
-                    "Cannot send reminder: the reminder message is empty."
+                    "Tenant reminder email message is empty."
             );
         }
-
-        log.info(
-                "Sending tenant reminder email. reminderId={}, tenantId={}, recipient={}",
-                reminder.getId(),
-                tenant.getId(),
-                recipientEmail
-        );
 
         emailService.sendTransactionalEmail(
                 recipientEmail.trim(),
@@ -367,19 +346,23 @@ public class TenantReminderDeliveryWorker {
         );
 
         log.info(
-                "Tenant reminder email accepted by email provider. reminderId={}, tenantId={}",
+                "Tenant reminder email submitted. reminderId={}, tenantId={}, recipient={}",
                 reminder.getId(),
-                tenant.getId()
+                reminder.getTenantId(),
+                recipientEmail.trim()
         );
     }
 
-    /**
-     * Prevents excessively long provider error messages from
-     * exceeding the database column limit.
-     */
-    private String truncate(String value, int maxLength) {
+    private String truncate(
+            String value,
+            int maxLength
+    ) {
 
-        if (value == null || value.length() <= maxLength) {
+        if (value == null) {
+            return null;
+        }
+
+        if (value.length() <= maxLength) {
             return value;
         }
 

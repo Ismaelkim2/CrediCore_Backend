@@ -2,7 +2,6 @@
 package com.example.Credit.management.Repository;
 
 import com.example.Credit.management.Model.TenantReminder;
-
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -16,13 +15,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
-public interface TenantReminderRepository
-        extends JpaRepository<TenantReminder, Long> {
+public interface TenantReminderRepository extends JpaRepository<TenantReminder, Long> {
 
-    Optional<TenantReminder> findByIdAndCreatedBy(
-            Long id,
-            String createdBy
-    );
+    Optional<TenantReminder> findByIdAndCreatedBy(Long id, String createdBy);
 
     boolean existsByIdempotencyKey(String idempotencyKey);
 
@@ -31,8 +26,7 @@ public interface TenantReminderRepository
             Pageable pageable
     );
 
-    List<TenantReminder>
-    findByCreatedByAndDueDateBetweenOrderByDueDateAscScheduledAtAsc(
+    List<TenantReminder> findByCreatedByAndDueDateBetweenOrderByDueDateAscScheduledAtAsc(
             String createdBy,
             LocalDate from,
             LocalDate to
@@ -65,18 +59,14 @@ public interface TenantReminderRepository
 
     Page<TenantReminder> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
-    List<TenantReminder>
-    findByTypeAndDueDateBetweenOrderByDueDateAscScheduledAtAsc(
+    List<TenantReminder> findByTypeAndDueDateBetweenOrderByDueDateAscScheduledAtAsc(
             TenantReminder.ReminderType type,
             LocalDate from,
             LocalDate to
     );
 
-    // =====================================================
     // ATOMIC DELIVERY CLAIM
-    // =====================================================
-
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""
         UPDATE TenantReminder r
@@ -98,27 +88,45 @@ public interface TenantReminderRepository
             @Param("maxAttempts") int maxAttempts
     );
 
-    // =====================================================
-    // RECOVER ABANDONED DELIVERY ATTEMPTS
-    // =====================================================
-
-    @Modifying
+    // RECOVER ABANDONED REMINDERS THAT CAN STILL BE RETRIED
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""
         UPDATE TenantReminder r
         SET r.status = :failedStatus,
-            r.nextAttemptAt = CASE
-                WHEN r.attemptCount < :maxAttempts THEN :now
-                ELSE null
-            END,
+            r.nextAttemptAt = :now,
             r.lastError = 'Previous delivery attempt was interrupted.',
             r.updatedAt = :now,
             r.version = r.version + 1
         WHERE r.status = :processingStatus
           AND r.lastAttemptAt IS NOT NULL
           AND r.lastAttemptAt < :cutoff
+          AND r.attemptCount < :maxAttempts
         """)
-    int recoverAbandonedReminders(
+    int recoverRetryableAbandonedReminders(
+            @Param("processingStatus") TenantReminder.ReminderStatus processingStatus,
+            @Param("failedStatus") TenantReminder.ReminderStatus failedStatus,
+            @Param("cutoff") LocalDateTime cutoff,
+            @Param("now") LocalDateTime now,
+            @Param("maxAttempts") int maxAttempts
+    );
+
+    // RECOVER ABANDONED REMINDERS THAT HAVE EXHAUSTED ALL RETRIES
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("""
+        UPDATE TenantReminder r
+        SET r.status = :failedStatus,
+            r.nextAttemptAt = null,
+            r.lastError = 'Previous delivery attempt was interrupted. Maximum attempts reached.',
+            r.updatedAt = :now,
+            r.version = r.version + 1
+        WHERE r.status = :processingStatus
+          AND r.lastAttemptAt IS NOT NULL
+          AND r.lastAttemptAt < :cutoff
+          AND r.attemptCount >= :maxAttempts
+        """)
+    int recoverExhaustedAbandonedReminders(
             @Param("processingStatus") TenantReminder.ReminderStatus processingStatus,
             @Param("failedStatus") TenantReminder.ReminderStatus failedStatus,
             @Param("cutoff") LocalDateTime cutoff,
@@ -131,9 +139,7 @@ public interface TenantReminderRepository
             TenantReminder.ReminderStatus status
     );
 
-    List<TenantReminder> findByMaintenanceTaskIdOrderByDueDateAsc(
-            Long maintenanceTaskId
-    );
+    List<TenantReminder> findByMaintenanceTaskIdOrderByDueDateAsc(Long maintenanceTaskId);
 
     Optional<TenantReminder> findByMaintenanceTaskIdAndDueDate(
             Long maintenanceTaskId,
@@ -150,11 +156,7 @@ public interface TenantReminderRepository
             Long maintenanceTaskId
     );
 
-
-    // =====================================================
-    // TENANT REMINDER DELIVERY REPORTS
-    // =====================================================
-
+    // DELIVERY REPORTS
     @Query("""
         SELECT r FROM TenantReminder r
         WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
@@ -177,10 +179,6 @@ public interface TenantReminderRepository
             Pageable pageable
     );
 
-    // =====================================================
-    // DELIVERY REPORT SUMMARY
-    // =====================================================
-
     @Query("""
         SELECT COUNT(r) FROM TenantReminder r
         WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
@@ -194,7 +192,6 @@ public interface TenantReminderRepository
             @Param("toDate") LocalDateTime toDate,
             @Param("tenantId") Long tenantId
     );
-
 
     @Query("""
         SELECT COUNT(r) FROM TenantReminder r
@@ -211,6 +208,4 @@ public interface TenantReminderRepository
             @Param("tenantId") Long tenantId,
             @Param("status") TenantReminder.ReminderStatus status
     );
-
-
 }
