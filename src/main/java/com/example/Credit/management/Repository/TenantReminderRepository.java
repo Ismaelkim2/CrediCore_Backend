@@ -149,4 +149,68 @@ public interface TenantReminderRepository
     Optional<TenantReminder> findFirstByMaintenanceTaskIdOrderByCreatedAtDesc(
             Long maintenanceTaskId
     );
+
+
+    // =====================================================
+    // TENANT REMINDER DELIVERY REPORTS
+    // =====================================================
+
+    @Query("""
+        SELECT r FROM TenantReminder r
+        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
+          AND (:status IS NULL OR r.status = :status)
+          AND (:channel IS NULL OR r.channel = :channel)
+          AND (:type IS NULL OR r.type = :type)
+          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
+          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
+          AND (:toDate IS NULL OR r.createdAt <= :toDate)
+        ORDER BY r.createdAt DESC
+        """)
+    Page<TenantReminder> searchDeliveryReports(
+            @Param("createdBy") String createdBy,
+            @Param("status") TenantReminder.ReminderStatus status,
+            @Param("channel") TenantReminder.ReminderChannel channel,
+            @Param("type") TenantReminder.ReminderType type,
+            @Param("tenantId") Long tenantId,
+            @Param("fromDate") LocalDateTime fromDate,
+            @Param("toDate") LocalDateTime toDate,
+            Pageable pageable
+    );
+
+    // =====================================================
+    // DELIVERY REPORT SUMMARY
+    // =====================================================
+
+    @Query("""
+        SELECT COUNT(r) FROM TenantReminder r
+        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
+          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
+          AND (:toDate IS NULL OR r.createdAt <= :toDate)
+          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
+        """)
+    long countDeliveryReports(
+            @Param("createdBy") String createdBy,
+            @Param("fromDate") LocalDateTime fromDate,
+            @Param("toDate") LocalDateTime toDate,
+            @Param("tenantId") Long tenantId
+    );
+
+
+    @Query("""
+        SELECT COUNT(r) FROM TenantReminder r
+        WHERE (:createdBy IS NULL OR r.createdBy = :createdBy)
+          AND (:fromDate IS NULL OR r.createdAt >= :fromDate)
+          AND (:toDate IS NULL OR r.createdAt <= :toDate)
+          AND (:tenantId IS NULL OR r.tenantId = :tenantId)
+          AND r.status = :status
+        """)
+    long countDeliveryReportsByStatus(
+            @Param("createdBy") String createdBy,
+            @Param("fromDate") LocalDateTime fromDate,
+            @Param("toDate") LocalDateTime toDate,
+            @Param("tenantId") Long tenantId,
+            @Param("status") TenantReminder.ReminderStatus status
+    );
+
+
 }
