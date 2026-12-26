@@ -262,6 +262,7 @@ public class TenantReminderDeliveryWorker {
         return reminderRepository.save(reminder);
     }
 
+
     private void deliverReminder(
             TenantReminder reminder,
             ReminderDeliveryProvider deliveryProvider
@@ -269,36 +270,47 @@ public class TenantReminderDeliveryWorker {
 
         if (reminder.getChannel() == null) {
             throw new IllegalStateException(
-                    "Tenant reminder has no delivery channel."
+                    "Reminder delivery channel is missing."
             );
         }
 
         switch (reminder.getChannel()) {
 
             case EMAIL:
+                // Resend only. No SMS or in-app fallback.
                 sendEmailReminder(reminder);
                 break;
 
             case SMS:
-            case IN_APP:
-
+                // Twilio only.
                 if (deliveryProvider == null) {
                     throw new IllegalStateException(
-                            "No tenant reminder delivery provider is configured for "
-                                    + reminder.getChannel()
+                            "No SMS reminder delivery provider is configured."
                     );
                 }
 
                 deliveryProvider.send(reminder);
                 break;
 
+            case IN_APP:
+                // The reminder is already persisted in tenant_reminders.
+                // The CrediCore reminder centre displays this record.
+                log.info(
+                        "In-app tenant reminder available in reminder centre. "
+                                + "Reminder ID: {}, Tenant ID: {}",
+                        reminder.getId(),
+                        reminder.getTenantId()
+                );
+                break;
+
             default:
                 throw new IllegalStateException(
-                        "Unsupported tenant reminder channel: "
+                        "Unsupported reminder channel: "
                                 + reminder.getChannel()
                 );
         }
     }
+
 
     private void sendEmailReminder(
             TenantReminder reminder
