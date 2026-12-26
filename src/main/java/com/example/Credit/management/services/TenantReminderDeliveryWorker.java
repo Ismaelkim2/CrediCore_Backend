@@ -76,6 +76,7 @@ public class TenantReminderDeliveryWorker {
                     TenantReminder.ReminderType.CALENDAR,
                     PageRequest.of(0, BATCH_SIZE)
             );
+
         } catch (Exception ex) {
             log.error("Unable to load ready tenant reminders.", ex);
             return;
@@ -91,8 +92,10 @@ public class TenantReminderDeliveryWorker {
         );
 
         for (TenantReminder reminder : readyReminders) {
+
             try {
                 processOne(reminder.getId(), deliveryProvider);
+
             } catch (Exception ex) {
                 log.error(
                         "Unexpected error processing tenant reminder id={}",
@@ -104,13 +107,13 @@ public class TenantReminderDeliveryWorker {
     }
 
     /**
-     * Recovers reminders left in PROCESSING after an interrupted delivery.
+     * Recovers reminders left in PROCESSING after interrupted delivery.
      *
      * Retryable reminders receive nextAttemptAt = now.
      * Exhausted reminders receive nextAttemptAt = null.
      *
-     * These are separate typed database updates to avoid PostgreSQL
-     * interpreting a JPQL CASE expression as text.
+     * Separate typed database updates avoid PostgreSQL JPQL CASE
+     * expression type-inference problems.
      */
     private void recoverAbandonedReminders() {
 
@@ -124,6 +127,7 @@ public class TenantReminderDeliveryWorker {
         LocalDateTime cutoff = now.minusMinutes(timeoutMinutes);
 
         try {
+
             int retryableCount =
                     reminderRepository.recoverRetryableAbandonedReminders(
                             TenantReminder.ReminderStatus.PROCESSING,
@@ -161,6 +165,13 @@ public class TenantReminderDeliveryWorker {
         }
     }
 
+    /**
+     * Claims and processes one reminder.
+     *
+     * EMAIL and SMS success = SENT.
+     * IN_APP success = DELIVERED.
+     * Any delivery exception = FAILED.
+     */
     public TenantReminder processOne(
             Long reminderId,
             ReminderDeliveryProvider deliveryProvider
@@ -201,15 +212,24 @@ public class TenantReminderDeliveryWorker {
         }
 
         try {
+
             deliverReminder(reminder, deliveryProvider);
 
-            reminder.setStatus(TenantReminder.ReminderStatus.SENT);
+            TenantReminder.ReminderStatus successStatus =
+                    reminder.getChannel()
+                            == TenantReminder.ReminderChannel.IN_APP
+                            ? TenantReminder.ReminderStatus.DELIVERED
+                            : TenantReminder.ReminderStatus.SENT;
+
+            reminder.setStatus(successStatus);
             reminder.setLastError(null);
             reminder.setNextAttemptAt(null);
 
             log.info(
-                    "Tenant reminder successfully sent. id={}, attempt={}",
+                    "Tenant reminder delivery completed. id={}, channel={}, status={}, attempt={}",
                     reminderId,
+                    reminder.getChannel(),
+                    successStatus,
                     reminder.getAttemptCount()
             );
 
@@ -232,8 +252,9 @@ public class TenantReminderDeliveryWorker {
                 reminder.setNextAttemptAt(null);
 
                 log.error(
-                        "Tenant reminder delivery exhausted all attempts. id={}, attempt={}",
+                        "Tenant reminder delivery exhausted all attempts. id={}, channel={}, attempt={}",
                         reminderId,
+                        reminder.getChannel(),
                         attempts,
                         ex
                 );
@@ -250,8 +271,9 @@ public class TenantReminderDeliveryWorker {
                 );
 
                 log.warn(
-                        "Tenant reminder delivery failed. id={}, attempt={}, nextRetryMinutes={}",
+                        "Tenant reminder delivery failed. id={}, channel={}, attempt={}, nextRetryMinutes={}",
                         reminderId,
+                        reminder.getChannel(),
                         attempts,
                         retryDelayMinutes,
                         ex
@@ -262,7 +284,11 @@ public class TenantReminderDeliveryWorker {
         return reminderRepository.save(reminder);
     }
 
-
+    /**
+     * Dispatches reminders using their explicitly selected channel.
+     *
+     * There is no automatic fallback from EMAIL or SMS to IN_APP.
+     */
     private void deliverReminder(
             TenantReminder reminder,
             ReminderDeliveryProvider deliveryProvider
@@ -277,11 +303,13 @@ public class TenantReminderDeliveryWorker {
         switch (reminder.getChannel()) {
 
             case EMAIL:
+
                 // Resend only. No SMS or in-app fallback.
                 sendEmailReminder(reminder);
                 break;
 
             case SMS:
+
                 // Twilio only.
                 if (deliveryProvider == null) {
                     throw new IllegalStateException(
@@ -293,6 +321,7 @@ public class TenantReminderDeliveryWorker {
                 break;
 
             case IN_APP:
+
                 // The reminder is already persisted in tenant_reminders.
                 // The CrediCore reminder centre displays this record.
                 log.info(
@@ -304,6 +333,7 @@ public class TenantReminderDeliveryWorker {
                 break;
 
             default:
+
                 throw new IllegalStateException(
                         "Unsupported reminder channel: "
                                 + reminder.getChannel()
@@ -311,7 +341,9 @@ public class TenantReminderDeliveryWorker {
         }
     }
 
-
+    /**
+     * Sends a tenant reminder through the configured email service.
+     */
     private void sendEmailReminder(
             TenantReminder reminder
     ) throws Exception {
