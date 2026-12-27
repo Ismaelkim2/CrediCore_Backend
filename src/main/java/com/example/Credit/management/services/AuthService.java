@@ -520,7 +520,8 @@ public class AuthService {
 
         if (user.getStatus() != AccountStatus.APPROVED) {
             throw new AccountNotApprovedException(
-                    "Account not approved. Please wait for admin approval."
+                    "Your CrediCore account is awaiting Admin approval. " +
+                            "For assistance, please contact CrediCore support on 0722612266."
             );
         }
 
