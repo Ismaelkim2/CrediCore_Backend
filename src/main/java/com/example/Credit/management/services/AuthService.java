@@ -1,6 +1,7 @@
 
 package com.example.Credit.management.services;
 
+import com.example.Credit.management.DTO.AdminUserResponse;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.AccountRepository;
 import com.example.Credit.management.Repository.StaffRepository;
@@ -1051,4 +1052,20 @@ public class AuthService {
 
         userRepository.flush();
     }
+
+    public AdminUserResponse toAdminUserResponse(User user) {
+        return new AdminUserResponse(
+                user.getId(),
+                user.getNationalId(),
+                user.getName(),
+                user.getEmail(),
+                user.getPhoneNumber(),
+                user.getRole() != null ? user.getRole().name() : null,
+                user.getStatus() != null ? user.getStatus().name() : null,
+                user.getUserImageUrl(),
+                user.getRegistrationCompleted(),
+                user.getRegistrationCompletedAt()
+        );
+    }
+
 }

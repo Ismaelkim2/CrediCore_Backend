@@ -1,10 +1,14 @@
+
 package com.example.Credit.management.controller;
+
+import com.example.Credit.management.DTO.AdminUserResponse;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.UserRepository;
 import com.example.Credit.management.SecConfig.AuthResponse;
 import com.example.Credit.management.services.AuthService;
 import com.example.Credit.management.services.CloudinaryImageStorageService;
 import com.example.Credit.management.services.StaffOnboardingService;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -14,7 +18,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
-import java.util.HashMap;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -83,7 +87,6 @@ public class AuthController {
     public ResponseEntity<?> createStaffInvitation(
             @RequestBody StaffInvitationRequest request
     ) {
-
         Map<String, Object> response =
                 staffOnboardingService.createStaffInvitation(request);
 
@@ -103,6 +106,41 @@ public class AuthController {
     }
 
     // =====================================================
+    // GET ALL USERS
+    // Passwords and authentication tokens are excluded.
+    // =====================================================
+
+    @GetMapping("/users/all")
+    public ResponseEntity<List<AdminUserResponse>> getAllUsers() {
+
+        List<AdminUserResponse> users = userRepository.findAll()
+                .stream()
+                .map(this::toAdminUserResponse)
+                .toList();
+
+        return ResponseEntity.ok(users);
+    }
+
+    // =====================================================
+    // GET PENDING USERS
+    // =====================================================
+
+    @GetMapping("/users/pending")
+    public ResponseEntity<Map<String, Object>> getPendingUsers() {
+
+        List<AdminUserResponse> pendingUsers =
+                userRepository.findByStatus(AccountStatus.PENDING)
+                        .stream()
+                        .map(this::toAdminUserResponse)
+                        .toList();
+
+        return ResponseEntity.ok(Map.of(
+                "count", pendingUsers.size(),
+                "pendingUsers", pendingUsers
+        ));
+    }
+
+    // =====================================================
     // REGENERATE STAFF INVITATION
     // =====================================================
 
@@ -111,7 +149,6 @@ public class AuthController {
             @PathVariable Long userId,
             @RequestParam(defaultValue = "false") boolean sendEmail
     ) {
-
         return ResponseEntity.ok(
                 staffOnboardingService.regenerateStaffInvitation(
                         userId,
@@ -452,11 +489,16 @@ public class AuthController {
         );
     }
 
+    // =====================================================
+    // CHANGE PASSWORD - AUTHENTICATED USER
+    // =====================================================
+
     @PutMapping("/change-password")
     public ResponseEntity<?> changePassword(
             @RequestBody(required = false) Map<String, String> request,
             Authentication authentication
     ) {
+
         if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of(
@@ -477,9 +519,11 @@ public class AuthController {
 
         if (currentPassword == null || currentPassword.isBlank()
                 || newPassword == null || newPassword.isBlank()) {
+
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
-                    "message", "Current password and new password are required."
+                    "message",
+                    "Current password and new password are required."
             ));
         }
 
@@ -496,48 +540,12 @@ public class AuthController {
             ));
 
         } catch (IllegalArgumentException ex) {
+
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
                     "message", ex.getMessage()
             ));
         }
-    }
-
-    // =====================================================
-    // GET ALL USERS
-    // =====================================================
-
-    @GetMapping("/users/all")
-    public ResponseEntity<?> getAllUsers() {
-
-        List<Map<String, Object>> users = userRepository.findAll()
-                .stream()
-                .map(this::toSafeUserResponse)
-                .toList();
-
-        return ResponseEntity.ok(users);
-    }
-
-    // =====================================================
-    // GET PENDING USERS
-    // =====================================================
-
-    @GetMapping("/users/pending")
-    public ResponseEntity<?> getPendingUsers() {
-
-        List<User> pending =
-                userRepository.findByStatus(AccountStatus.PENDING);
-
-        List<Map<String, Object>> safeUsers = pending.stream()
-                .map(this::toSafeUserResponse)
-                .toList();
-
-        Map<String, Object> response = new HashMap<>();
-
-        response.put("count", safeUsers.size());
-        response.put("pendingUsers", safeUsers);
-
-        return ResponseEntity.ok(response);
     }
 
     // =====================================================
@@ -603,7 +611,9 @@ public class AuthController {
     public ResponseEntity<?> suspendUser(
             @PathVariable Long id
     ) {
-        return ResponseEntity.ok(authService.suspendUser(id));
+        return ResponseEntity.ok(
+                authService.suspendUser(id)
+        );
     }
 
     // =====================================================
@@ -614,7 +624,9 @@ public class AuthController {
     public ResponseEntity<?> reactivateUser(
             @PathVariable Long id
     ) {
-        return ResponseEntity.ok(authService.reactivateUser(id));
+        return ResponseEntity.ok(
+                authService.reactivateUser(id)
+        );
     }
 
     // =====================================================
@@ -656,35 +668,29 @@ public class AuthController {
     }
 
     // =====================================================
-    // SAFE USER RESPONSE
+    // SAFE ADMIN USER RESPONSE
+    //
+    // Never return:
+    // - Password
+    // - Password hash
+    // - Registration token hash
+    // - Registration token expiry
     // =====================================================
 
-    private Map<String, Object> toSafeUserResponse(User user) {
+    private AdminUserResponse toAdminUserResponse(User user) {
 
-        Map<String, Object> response = new HashMap<>();
-
-        response.put("id", user.getId());
-        response.put("name", user.getName());
-        response.put("email", user.getEmail());
-        response.put("phoneNumber", user.getPhoneNumber());
-        response.put("nationalId", user.getNationalId());
-
-        response.put(
-                "role",
-                user.getRole() == null ? null : user.getRole().name()
+        return new AdminUserResponse(
+                user.getId(),
+                user.getNationalId(),
+                user.getName(),
+                user.getEmail(),
+                user.getPhoneNumber(),
+                user.getRole() == null ? null : user.getRole().name(),
+                user.getStatus() == null ? null : user.getStatus().name(),
+                user.getUserImageUrl(),
+                user.getRegistrationCompleted(),
+                user.getRegistrationCompletedAt()
         );
-
-        response.put(
-                "status",
-                user.getStatus() == null ? null : user.getStatus().name()
-        );
-
-        response.put(
-                "registrationCompleted",
-                user.getRegistrationCompleted()
-        );
-
-        return response;
     }
 
     // =====================================================
