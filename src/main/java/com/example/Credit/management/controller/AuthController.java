@@ -1,6 +1,4 @@
-
 package com.example.Credit.management.controller;
-
 import com.example.Credit.management.DTO.AdminUserResponse;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.UserRepository;
@@ -8,7 +6,6 @@ import com.example.Credit.management.SecConfig.AuthResponse;
 import com.example.Credit.management.services.AuthService;
 import com.example.Credit.management.services.CloudinaryImageStorageService;
 import com.example.Credit.management.services.StaffOnboardingService;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -19,6 +16,9 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,6 +64,7 @@ public class AuthController {
     public ResponseEntity<?> login(
             @RequestBody LoginRequest request
     ) {
+
         boolean SKIP_OTP = true;
 
         if (SKIP_OTP) {
@@ -87,6 +88,7 @@ public class AuthController {
     public ResponseEntity<?> createStaffInvitation(
             @RequestBody StaffInvitationRequest request
     ) {
+
         Map<String, Object> response =
                 staffOnboardingService.createStaffInvitation(request);
 
@@ -100,6 +102,7 @@ public class AuthController {
 
     @GetMapping("/admin/staff")
     public ResponseEntity<?> getAllStaff() {
+
         return ResponseEntity.ok(
                 staffOnboardingService.getAllStaff()
         );
@@ -107,7 +110,6 @@ public class AuthController {
 
     // =====================================================
     // GET ALL USERS
-    // Passwords and authentication tokens are excluded.
     // =====================================================
 
     @GetMapping("/users/all")
@@ -149,6 +151,7 @@ public class AuthController {
             @PathVariable Long userId,
             @RequestParam(defaultValue = "false") boolean sendEmail
     ) {
+
         return ResponseEntity.ok(
                 staffOnboardingService.regenerateStaffInvitation(
                         userId,
@@ -165,6 +168,7 @@ public class AuthController {
     public ResponseEntity<?> validateStaffInvitation(
             @RequestParam("token") String token
     ) {
+
         return ResponseEntity.ok(
                 staffOnboardingService.validateInvitation(token)
         );
@@ -178,6 +182,7 @@ public class AuthController {
     public ResponseEntity<?> completeStaffInvitation(
             @RequestBody CompleteInvitationRequest request
     ) {
+
         return ResponseEntity.ok(
                 staffOnboardingService.completeInvitation(request)
         );
@@ -216,12 +221,14 @@ public class AuthController {
                     roleName.trim().toUpperCase(Locale.ROOT)
             );
         } catch (IllegalArgumentException ex) {
+
             return ResponseEntity.badRequest().body(
                     Map.of("message", "Invalid role supplied")
             );
         }
 
         if (requestedRole != Role.APPLICANT) {
+
             return ResponseEntity.status(HttpStatus.CONFLICT).body(
                     Map.of(
                             "message",
@@ -231,6 +238,7 @@ public class AuthController {
         }
 
         if (user.getRole() != Role.APPLICANT) {
+
             return ResponseEntity.status(HttpStatus.CONFLICT).body(
                     Map.of(
                             "message",
@@ -260,6 +268,7 @@ public class AuthController {
                 : request.get("email");
 
         if (email == null || email.isBlank()) {
+
             return ResponseEntity.badRequest().body(
                     Map.of("error", "Email is required")
             );
@@ -303,6 +312,7 @@ public class AuthController {
     ) {
 
         try {
+
             if (request == null
                     || request.getEmail() == null
                     || request.getEmail().isBlank()
@@ -344,6 +354,7 @@ public class AuthController {
     ) {
 
         try {
+
             if (request == null
                     || request.getEmail() == null
                     || request.getEmail().isBlank()
@@ -393,11 +404,13 @@ public class AuthController {
     ) {
 
         if (!isAuthenticated(authentication)) {
+
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("message", "Authentication required."));
         }
 
         if (image == null || image.isEmpty()) {
+
             return ResponseEntity.badRequest().body(
                     Map.of("message", "Please select an image.")
             );
@@ -421,6 +434,7 @@ public class AuthController {
         }
 
         if (image.getSize() > 5L * 1024 * 1024) {
+
             return ResponseEntity.badRequest().body(
                     Map.of("message", "Image must not exceed 5 MB.")
             );
@@ -457,6 +471,7 @@ public class AuthController {
     ) {
 
         if (!isAuthenticated(authentication)) {
+
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("message", "Authentication required."));
         }
@@ -477,6 +492,7 @@ public class AuthController {
     ) {
 
         if (!isAuthenticated(authentication)) {
+
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("message", "Authentication required."));
         }
@@ -500,6 +516,7 @@ public class AuthController {
     ) {
 
         if (!isAuthenticated(authentication)) {
+
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of(
                             "success", false,
@@ -508,6 +525,7 @@ public class AuthController {
         }
 
         if (request == null) {
+
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
                     "message", "Password details are required."
@@ -528,6 +546,7 @@ public class AuthController {
         }
 
         try {
+
             authService.changePassword(
                     authentication.getName(),
                     currentPassword,
@@ -564,6 +583,7 @@ public class AuthController {
                 ));
 
         if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
+
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
                     "message",
@@ -611,6 +631,7 @@ public class AuthController {
     public ResponseEntity<?> suspendUser(
             @PathVariable Long id
     ) {
+
         return ResponseEntity.ok(
                 authService.suspendUser(id)
         );
@@ -624,6 +645,7 @@ public class AuthController {
     public ResponseEntity<?> reactivateUser(
             @PathVariable Long id
     ) {
+
         return ResponseEntity.ok(
                 authService.reactivateUser(id)
         );
@@ -639,6 +661,7 @@ public class AuthController {
     ) {
 
         try {
+
             authService.permanentlyDeleteUser(id);
 
             return ResponseEntity.ok(Map.of(
@@ -670,7 +693,7 @@ public class AuthController {
     // =====================================================
     // SAFE ADMIN USER RESPONSE
     //
-    // Never return:
+    // Excludes:
     // - Password
     // - Password hash
     // - Registration token hash
@@ -679,17 +702,35 @@ public class AuthController {
 
     private AdminUserResponse toAdminUserResponse(User user) {
 
+        LocalDateTime lastLoginAt = user.getLastLoginAt();
+
+        Long daysSinceLastLogin = lastLoginAt == null
+                ? null
+                : Math.max(
+                0L,
+                ChronoUnit.DAYS.between(
+                        lastLoginAt.toLocalDate(),
+                        LocalDate.now()
+                )
+        );
+
         return new AdminUserResponse(
                 user.getId(),
                 user.getNationalId(),
                 user.getName(),
                 user.getEmail(),
                 user.getPhoneNumber(),
-                user.getRole() == null ? null : user.getRole().name(),
-                user.getStatus() == null ? null : user.getStatus().name(),
+                user.getRole() == null
+                        ? null
+                        : user.getRole().name(),
+                user.getStatus() == null
+                        ? null
+                        : user.getStatus().name(),
                 user.getUserImageUrl(),
                 user.getRegistrationCompleted(),
-                user.getRegistrationCompletedAt()
+                user.getRegistrationCompletedAt(),
+                lastLoginAt,
+                daysSinceLastLogin
         );
     }
 
@@ -704,3 +745,4 @@ public class AuthController {
                 && !"anonymousUser".equals(authentication.getPrincipal());
     }
 }
+
