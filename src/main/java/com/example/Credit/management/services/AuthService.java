@@ -985,16 +985,17 @@ public class AuthService {
         );
     }
 
-    // =========================================================
-    // REACTIVATE USER
-    // =========================================================
 
     @Transactional
     public Map<String, Object> reactivateUser(Long userId) {
 
+        if (userId == null) {
+            throw new IllegalArgumentException("A valid user ID is required.");
+        }
+
         User user = userRepository.findById(userId)
                 .orElseThrow(() ->
-                        new RuntimeException("User not found.")
+                        new IllegalArgumentException("User not found.")
                 );
 
         if (user.getStatus() == AccountStatus.APPROVED) {
@@ -1005,27 +1006,31 @@ public class AuthService {
 
         if (user.getStatus() != AccountStatus.SUSPENDED) {
             throw new IllegalArgumentException(
-                    "Only suspended accounts can be reactivated."
+                    "Only suspended accounts can be reactivated. Current status: "
+                            + user.getStatus()
             );
         }
 
-        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
-            throw new IllegalArgumentException(
-                    "Registration must be completed before reactivation."
-            );
-        }
-
+        // Restore the previously approved account.
+        // Do not require the user to register again.
+        // Do not require a linked banking Account.
         user.setStatus(AccountStatus.APPROVED);
 
-        userRepository.save(user);
+        User savedUser = userRepository.saveAndFlush(user);
 
-        return Map.of(
-                "success", true,
-                "message", "User account reactivated successfully.",
-                "userId", user.getId(),
-                "status", user.getStatus().name()
-        );
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("message", "User account reactivated successfully.");
+        response.put("userId", savedUser.getId());
+        response.put("name", savedUser.getName());
+        response.put("email", savedUser.getEmail());
+        response.put("role", savedUser.getRole() != null
+                ? savedUser.getRole().name() : null);
+        response.put("status", savedUser.getStatus().name());
+
+        return response;
     }
+
 
     // =========================================================
     // PERMANENTLY DELETE USER

@@ -98,6 +98,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/auth/users/**",
                                 "/api/auth/approve/**",
+                                "/api/auth/reactivate/**",
                                 "/api/auth/revert/**",
                                 "/api/auth/delete/**",
                                 "/api/auth/admin/**"
