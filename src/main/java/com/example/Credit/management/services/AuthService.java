@@ -193,10 +193,14 @@ public class AuthService {
 
         response.put("name", user.getName());
         response.put("email", user.getEmail());
+
         response.put(
                 "role",
-                user.getRole() == null ? null : user.getRole().name()
+                user.getRole() == null
+                        ? null
+                        : user.getRole().name()
         );
+
         response.put("nationalId", user.getNationalId());
 
         response.put(
@@ -208,7 +212,9 @@ public class AuthService {
 
         response.put(
                 "accountNumber",
-                account != null ? account.getAccountNumber() : null
+                account != null
+                        ? account.getAccountNumber()
+                        : null
         );
 
         response.put(
@@ -362,6 +368,7 @@ public class AuthService {
                 "message",
                 "OTP generated. Delivery depends on configured channels."
         );
+
         response.put("email", user.getEmail());
         response.put("phoneNumber", user.getPhoneNumber());
 
@@ -378,6 +385,7 @@ public class AuthService {
                 || identifier.isBlank()
                 || otp == null
                 || otp.isBlank()) {
+
             return false;
         }
 
@@ -415,6 +423,7 @@ public class AuthService {
     }
 
     private void removeOtp(OtpData otpData) {
+
         otpStore.entrySet().removeIf(
                 entry -> entry.getValue() == otpData
         );
@@ -448,6 +457,10 @@ public class AuthService {
         );
     }
 
+    // =========================================================
+    // CHECK WHETHER LOGIN IS ALLOWED
+    // =========================================================
+
     private void ensureLoginAllowed(User user) {
 
         if (user.getStatus() == AccountStatus.SUSPENDED) {
@@ -469,13 +482,6 @@ public class AuthService {
                 user.getRegistrationTokenHash() != null
                         && !user.getRegistrationTokenHash().isBlank();
 
-        /*
-         * Only block incomplete accounts that actually have
-         * an outstanding staff invitation.
-         *
-         * This preserves the invitation security workflow without
-         * locking out older approved accounts.
-         */
         if (registrationIncomplete && hasInvitationToken) {
             throw new AccountNotApprovedException(
                     "Registration is incomplete. Please open your staff invitation link and complete registration."
@@ -574,7 +580,7 @@ public class AuthService {
     }
 
     // =========================================================
-    // CHANGE PASSWORD
+    // CHANGE PASSWORD - AUTHENTICATED USERS ONLY
     // =========================================================
 
     public void changePassword(
@@ -608,13 +614,18 @@ public class AuthService {
             );
         }
 
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+        if (passwordEncoder.matches(
+                newPassword,
+                user.getPassword()
+        )) {
+
             throw new IllegalArgumentException(
                     "New password must be different from the current password."
             );
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
+
         userRepository.save(user);
     }
 
@@ -641,6 +652,7 @@ public class AuthService {
     // =========================================================
 
     private String generateOtp() {
+
         return String.format(
                 "%06d",
                 SECURE_RANDOM.nextInt(1_000_000)
@@ -654,10 +666,37 @@ public class AuthService {
     private String normalizeEmail(String email) {
 
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email is required.");
+            throw new IllegalArgumentException(
+                    "Email is required."
+            );
         }
 
         return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    // =========================================================
+    // NATIONAL ID NORMALIZATION
+    // =========================================================
+
+    private String normalizeNationalId(String nationalId) {
+
+        if (nationalId == null || nationalId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "National ID is required."
+            );
+        }
+
+        String normalized = nationalId
+                .trim()
+                .replaceAll("[^0-9]", "");
+
+        if (!normalized.matches("\\d{8,9}")) {
+            throw new IllegalArgumentException(
+                    "Please enter a valid 8 or 9 digit National ID."
+            );
+        }
+
+        return normalized;
     }
 
     // =========================================================
@@ -670,7 +709,9 @@ public class AuthService {
             return "";
         }
 
-        String phone = phoneNumber.trim().replaceAll("\\s+", "");
+        String phone = phoneNumber
+                .trim()
+                .replaceAll("\\s+", "");
 
         if (phone.startsWith("+")) {
             return phone;
@@ -699,77 +740,167 @@ public class AuthService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public void verifyNationalId(String email, String nationalId) {
+    // =========================================================
+    // FIND USER USING EMAIL + NATIONAL ID
+    //
+    // Supports:
+    // 1. Email and National ID stored on User.
+    // 2. User email and National ID stored on linked Account.
+    // 3. Email and National ID stored together on Account.
+    //
+    // The Account must belong to the same User whose password
+    // will be changed.
+    // =========================================================
+
+    private User findUserByEmailAndNationalId(
+            String email,
+            String nationalId
+    ) {
 
         String normalizedEmail = normalizeEmail(email);
 
-        if (nationalId == null || nationalId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Please enter your National ID."
-            );
-        }
+        String normalizedNationalId =
+                normalizeNationalId(nationalId);
 
-        // Normalize the supplied National ID.
-        String normalizedNationalId = nationalId.trim().replaceAll("\\D", "");
-
-        if (!normalizedNationalId.matches("\\d{8,9}")) {
-            throw new IllegalArgumentException(
-                    "Please enter a valid 8 or 9 digit National ID."
-            );
-        }
-
-        // First identify the user using their registered email.
+        /*
+         * CASE 1:
+         * Find User directly by email.
+         */
         User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "The email address and National ID do not match our records. Please check your details and try again."
-                ));
+                .orElse(null);
 
-        boolean nationalIdMatches = false;
+        if (user != null) {
 
-        // Check 1: National ID stored directly on the User record.
-        if (user.getNationalId() != null) {
-
-            String userNationalId = user.getNationalId()
+            /*
+             * First check the National ID stored on User.
+             */
+            String userNationalId = user.getNationalId() == null
+                    ? ""
+                    : user.getNationalId()
                     .trim()
-                    .replaceAll("\\D", "");
+                    .replaceAll("[^0-9]", "");
 
-            nationalIdMatches = userNationalId.equals(normalizedNationalId);
-        }
+            if (userNationalId.equals(normalizedNationalId)) {
+                return validateRecoveryUser(user);
+            }
 
-        // Check 2: National ID stored on the Account belonging to this User.
-        if (!nationalIdMatches) {
-
+            /*
+             * If User National ID does not match, check whether
+             * an Account with the supplied National ID belongs
+             * to this exact User.
+             */
             Account account = accountRepository
                     .findByNationalId(normalizedNationalId)
                     .orElse(null);
 
             if (account != null
                     && account.getUser() != null
-                    && account.getUser().getId() != null
-                    && account.getUser().getId().equals(user.getId())) {
+                    && Objects.equals(
+                    account.getUser().getId(),
+                    user.getId()
+            )) {
 
-                String accountNationalId = account.getNationalId()
-                        .trim()
-                        .replaceAll("\\D", "");
-
-                nationalIdMatches = accountNationalId.equals(normalizedNationalId);
+                return validateRecoveryUser(user);
             }
+
+            throw invalidRecoveryDetails();
         }
 
-        if (!nationalIdMatches) {
+        /*
+         * CASE 2:
+         * User email was not found.
+         *
+         * Look for the email on Account instead.
+         */
+        Account account = accountRepository
+                .findByEmailIgnoreCase(normalizedEmail)
+                .orElse(null);
+
+        if (account == null) {
+            throw invalidRecoveryDetails();
+        }
+
+        /*
+         * The supplied National ID must match the same Account
+         * whose email matched.
+         */
+        String accountNationalId = account.getNationalId() == null
+                ? ""
+                : account.getNationalId()
+                .trim()
+                .replaceAll("[^0-9]", "");
+
+        if (!accountNationalId.equals(normalizedNationalId)) {
+            throw invalidRecoveryDetails();
+        }
+
+        /*
+         * The Account must have a linked User.
+         */
+        User linkedUser = account.getUser();
+
+        if (linkedUser == null) {
             throw new IllegalArgumentException(
-                    "The email address and National ID do not match our records. Please check your details and try again."
+                    "Password recovery is unavailable for this account. Please contact CrediCore support on 0722612266."
             );
         }
 
-        // Do not allow password recovery for records without a usable password.
-        if (user.getPassword() == null || user.getPassword().isBlank()) {
-            throw new IllegalArgumentException(
-                    "Password recovery is currently unavailable for this account. Please contact CrediCore support on 0722612266."
-            );
-        }
+        return validateRecoveryUser(linkedUser);
     }
+
+    // =========================================================
+    // VALIDATE USER FOR PASSWORD RECOVERY
+    // =========================================================
+
+    private User validateRecoveryUser(User user) {
+
+        if (user == null) {
+            throw invalidRecoveryDetails();
+        }
+
+        if (user.getPassword() == null
+                || user.getPassword().isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "Password recovery is unavailable for this account. Please contact CrediCore support on 0722612266."
+            );
+        }
+
+        return user;
+    }
+
+    // =========================================================
+    // INVALID RECOVERY DETAILS
+    // =========================================================
+
+    private IllegalArgumentException invalidRecoveryDetails() {
+
+        return new IllegalArgumentException(
+                "The email address and National ID do not match our records. Please check your details and try again."
+        );
+    }
+
+    // =========================================================
+    // VERIFY EMAIL + NATIONAL ID
+    // PUBLIC FORGOT-PASSWORD VERIFICATION
+    // =========================================================
+
+    @Transactional(readOnly = true)
+    public void verifyNationalId(
+            String email,
+            String nationalId
+    ) {
+
+        findUserByEmailAndNationalId(
+                email,
+                nationalId
+        );
+    }
+
+    // =========================================================
+    // RESET PASSWORD USING EMAIL + NATIONAL ID
+    // PUBLIC FORGOT-PASSWORD WORKFLOW
+    // =========================================================
 
     @Transactional
     public void resetPasswordUsingNationalId(
@@ -778,25 +909,42 @@ public class AuthService {
             String newPassword
     ) {
 
-        String normalizedEmail = normalizeEmail(email);
-
+        /*
+         * Validate the new password.
+         */
         validatePassword(newPassword);
 
-        // Verify the registered email and National ID together.
-        verifyNationalId(normalizedEmail, nationalId);
+        /*
+         * Resolve the User using the submitted email and
+         * National ID together.
+         *
+         * This is deliberately the same lookup used by
+         * verifyNationalId().
+         */
+        User user = findUserByEmailAndNationalId(
+                email,
+                nationalId
+        );
 
-        User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "The supplied details could not be verified."
-                ));
+        /*
+         * Prevent reuse of the current password.
+         */
+        if (passwordEncoder.matches(
+                newPassword,
+                user.getPassword()
+        )) {
 
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
             throw new IllegalArgumentException(
                     "Your new password must be different from your current password."
             );
         }
 
-        user.setPassword(passwordEncoder.encode(newPassword));
+        /*
+         * Update the actual authentication password on User.
+         */
+        user.setPassword(
+                passwordEncoder.encode(newPassword)
+        );
 
         userRepository.save(user);
     }
@@ -826,6 +974,7 @@ public class AuthService {
         }
 
         user.setStatus(AccountStatus.SUSPENDED);
+
         userRepository.save(user);
 
         return Map.of(
@@ -867,6 +1016,7 @@ public class AuthService {
         }
 
         user.setStatus(AccountStatus.APPROVED);
+
         userRepository.save(user);
 
         return Map.of(
@@ -893,6 +1043,7 @@ public class AuthService {
                 .ifPresent(staffRepository::delete);
 
         userRepository.delete(user);
+
         userRepository.flush();
     }
 }

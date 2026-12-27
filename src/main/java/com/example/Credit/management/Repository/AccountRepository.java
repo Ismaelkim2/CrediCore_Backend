@@ -31,6 +31,7 @@ public interface AccountRepository extends
 
     Optional<Account> findByRegistrationNumber(String registrationNumber);
 
+    Optional<Account> findByEmailIgnoreCase(String email);
     /* =====================================================
        EXISTENCE CHECKS
        ===================================================== */
