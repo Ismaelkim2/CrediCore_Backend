@@ -699,60 +699,77 @@ public class AuthService {
         }
     }
 
-    // =========================================================
-    // VERIFY NATIONAL ID FOR PASSWORD RECOVERY
-    // =========================================================
-
-    public void verifyNationalId(
-            String email,
-            String nationalId
-    ) {
+    @Transactional(readOnly = true)
+    public void verifyNationalId(String email, String nationalId) {
 
         String normalizedEmail = normalizeEmail(email);
 
         if (nationalId == null || nationalId.isBlank()) {
             throw new IllegalArgumentException(
-                    "National ID number is required."
+                    "Please enter your National ID."
             );
         }
 
-        String normalizedNationalId = nationalId.trim();
+        // Normalize the supplied National ID.
+        String normalizedNationalId = nationalId.trim().replaceAll("\\D", "");
 
-        if (!normalizedNationalId.matches("^\\d{8,9}$")) {
+        if (!normalizedNationalId.matches("\\d{8,9}")) {
             throw new IllegalArgumentException(
-                    "National ID must contain 8 or 9 digits."
+                    "Please enter a valid 8 or 9 digit National ID."
             );
         }
 
+        // First identify the user using their registered email.
         User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "The supplied details could not be verified."
-                        )
-                );
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "The email address and National ID do not match our records. Please check your details and try again."
+                ));
 
-        String registeredNationalId = user.getNationalId() == null
-                ? ""
-                : user.getNationalId().trim();
+        boolean nationalIdMatches = false;
 
-        if (!registeredNationalId.equals(normalizedNationalId)) {
+        // Check 1: National ID stored directly on the User record.
+        if (user.getNationalId() != null) {
+
+            String userNationalId = user.getNationalId()
+                    .trim()
+                    .replaceAll("\\D", "");
+
+            nationalIdMatches = userNationalId.equals(normalizedNationalId);
+        }
+
+        // Check 2: National ID stored on the Account belonging to this User.
+        if (!nationalIdMatches) {
+
+            Account account = accountRepository
+                    .findByNationalId(normalizedNationalId)
+                    .orElse(null);
+
+            if (account != null
+                    && account.getUser() != null
+                    && account.getUser().getId() != null
+                    && account.getUser().getId().equals(user.getId())) {
+
+                String accountNationalId = account.getNationalId()
+                        .trim()
+                        .replaceAll("\\D", "");
+
+                nationalIdMatches = accountNationalId.equals(normalizedNationalId);
+            }
+        }
+
+        if (!nationalIdMatches) {
             throw new IllegalArgumentException(
-                    "The supplied details could not be verified."
+                    "The email address and National ID do not match our records. Please check your details and try again."
             );
         }
 
-        if (user.getPassword() == null
-                || user.getPassword().isBlank()) {
-
+        // Do not allow password recovery for records without a usable password.
+        if (user.getPassword() == null || user.getPassword().isBlank()) {
             throw new IllegalArgumentException(
-                    "Password recovery is unavailable for this account. Please contact support."
+                    "Password recovery is currently unavailable for this account. Please contact CrediCore support on 0722612266."
             );
         }
     }
-
-    // =========================================================
-    // RESET PASSWORD USING EMAIL + NATIONAL ID
-    // =========================================================
 
     @Transactional
     public void resetPasswordUsingNationalId(
@@ -761,23 +778,19 @@ public class AuthService {
             String newPassword
     ) {
 
-        validatePassword(newPassword);
-
         String normalizedEmail = normalizeEmail(email);
 
+        validatePassword(newPassword);
+
+        // Verify the registered email and National ID together.
         verifyNationalId(normalizedEmail, nationalId);
 
         User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "The supplied details could not be verified."
-                        )
-                );
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "The supplied details could not be verified."
+                ));
 
-        if (passwordEncoder.matches(
-                newPassword,
-                user.getPassword()
-        )) {
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
             throw new IllegalArgumentException(
                     "Your new password must be different from your current password."
             );
