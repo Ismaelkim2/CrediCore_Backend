@@ -5,6 +5,6 @@ import lombok.Data;
 @Data
 public class ForgotPasswordRequest {
     private String email;
-    private String accountNumber;
+    private String nationalId;
     private String newPassword;
 }

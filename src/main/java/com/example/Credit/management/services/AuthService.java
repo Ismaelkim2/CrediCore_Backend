@@ -30,11 +30,15 @@ public class AuthService {
     private final AccountRepository accountRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final StaffRepository staffRepository;
 
     @Autowired(required = false)
     private SendGridEmailService sendGridEmailService;
 
-    // Twilio configuration
+    // =========================================================
+    // TWILIO CONFIGURATION
+    // =========================================================
+
     @Value("${twilio.account.sid:}")
     private String twilioAccountSid;
 
@@ -44,9 +48,10 @@ public class AuthService {
     @Value("${twilio.phone.number:}")
     private String twilioPhoneNumber;
 
-    private final StaffRepository staffRepository;
+    // =========================================================
+    // OTP STORAGE
+    // =========================================================
 
-    // Temporary OTP storage
     private static final Map<String, OtpData> otpStore =
             new ConcurrentHashMap<>();
 
@@ -58,7 +63,7 @@ public class AuthService {
         private final String otp;
         private final LocalDateTime expiryTime;
 
-        OtpData(String otp, LocalDateTime expiryTime) {
+        private OtpData(String otp, LocalDateTime expiryTime) {
             this.otp = otp;
             this.expiryTime = expiryTime;
         }
@@ -68,6 +73,7 @@ public class AuthService {
     // PUBLIC APPLICANT REGISTRATION
     // =========================================================
 
+    @Transactional
     public Map<String, Object> register(RegisterRequest request) {
 
         if (request == null) {
@@ -80,9 +86,7 @@ public class AuthService {
                 ? ""
                 : request.getName().trim();
 
-        String email = request.getEmail() == null
-                ? ""
-                : request.getEmail().trim().toLowerCase(Locale.ROOT);
+        String email = normalizeEmail(request.getEmail());
 
         String nationalId = request.getNationalId() == null
                 ? ""
@@ -100,8 +104,7 @@ public class AuthService {
             );
         }
 
-        if (email.isBlank()
-                || !email.matches(
+        if (!email.matches(
                 "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
         )) {
             throw new IllegalArgumentException(
@@ -109,9 +112,9 @@ public class AuthService {
             );
         }
 
-        if (nationalId.isBlank()) {
+        if (!nationalId.matches("^\\d{8,9}$")) {
             throw new IllegalArgumentException(
-                    "National ID is required."
+                    "National ID must contain 8 or 9 digits."
             );
         }
 
@@ -123,7 +126,7 @@ public class AuthService {
 
         validatePassword(password);
 
-        if (userRepository.findByEmail(email).isPresent()) {
+        if (userRepository.existsByEmail(email)) {
             throw new IllegalArgumentException(
                     "An account with this email address already exists."
             );
@@ -135,14 +138,6 @@ public class AuthService {
             );
         }
 
-        /*
-         * Public registration can ONLY create APPLICANT accounts.
-         * Privileged roles are assigned through administrator
-         * controlled onboarding.
-         *
-         * Applicants complete their registration here.
-         * Approval remains a separate administrator action.
-         */
         LocalDateTime completedAt = LocalDateTime.now();
 
         User user = User.builder()
@@ -161,9 +156,10 @@ public class AuthService {
 
         Map<String, Object> response = new HashMap<>();
 
+        response.put("success", true);
         response.put(
                 "message",
-                "Registration successful. Await admin approval."
+                "Registration successful. Your account is awaiting administrator approval."
         );
         response.put("userId", savedUser.getId());
         response.put("name", savedUser.getName());
@@ -184,14 +180,14 @@ public class AuthService {
         User user = userRepository.findByEmail(
                 normalizeEmail(email)
         ).orElseThrow(() ->
-                new RuntimeException("User not found")
+                new RuntimeException("User not found.")
         );
 
         Account account = user.getNationalId() == null
                 ? null
-                : accountRepository
-                .findByNationalId(user.getNationalId())
-                .orElse(null);
+                : accountRepository.findByNationalId(
+                user.getNationalId()
+        ).orElse(null);
 
         Map<String, Object> response = new HashMap<>();
 
@@ -205,7 +201,7 @@ public class AuthService {
 
         response.put(
                 "phoneNumber",
-                account != null
+                account != null && account.getPhoneNumber() != null
                         ? account.getPhoneNumber()
                         : user.getPhoneNumber()
         );
@@ -217,41 +213,21 @@ public class AuthService {
 
         response.put(
                 "branch",
-                account != null ? account.getBranch() : "Head Office"
+                account != null && account.getBranch() != null
+                        ? account.getBranch()
+                        : "Head Office"
         );
 
         String imageUrl = user.getUserImageUrl();
 
         if (imageUrl == null || imageUrl.isBlank()) {
+            imageUrl = account != null
+                    ? account.getImageUrl()
+                    : null;
+        }
 
-            if (account != null
-                    && account.getImageUrl() != null
-                    && !account.getImageUrl().isBlank()) {
-
-                String accountImage = account.getImageUrl();
-
-                if (accountImage.startsWith("http://")
-                        || accountImage.startsWith("https://")) {
-
-                    imageUrl = accountImage;
-
-                } else {
-
-                    imageUrl =
-                            "http://localhost:8080/api/accounts/image/"
-                                    + user.getNationalId();
-                }
-
-            } else {
-
-                imageUrl = "assets/default-admin.png";
-            }
-
-        } else if (!imageUrl.startsWith("http://")
-                && !imageUrl.startsWith("https://")
-                && !imageUrl.startsWith("assets/")) {
-
-            imageUrl = "http://localhost:8080/" + imageUrl;
+        if (imageUrl == null || imageUrl.isBlank()) {
+            imageUrl = "assets/default-admin.png";
         }
 
         response.put("userImageUrl", imageUrl);
@@ -270,14 +246,14 @@ public class AuthService {
                 || request.getEmail().isBlank()
                 || request.getPassword() == null) {
 
-            throw new RuntimeException("Invalid credentials");
+            throw new RuntimeException("Invalid credentials.");
         }
 
         String email = normalizeEmail(request.getEmail());
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
-                        new RuntimeException("Invalid credentials")
+                        new RuntimeException("Invalid credentials.")
                 );
 
         if (user.getPassword() == null
@@ -285,15 +261,13 @@ public class AuthService {
                 request.getPassword(),
                 user.getPassword()
         )) {
-            throw new RuntimeException("Invalid credentials");
+
+            throw new RuntimeException("Invalid credentials.");
         }
 
         ensureLoginAllowed(user);
 
-        return createAuthResponse(
-                user,
-                "Login successful"
-        );
+        return createAuthResponse(user, "Login successful.");
     }
 
     // =========================================================
@@ -306,26 +280,24 @@ public class AuthService {
 
         String otp = generateOtp();
 
-        LocalDateTime expiry = LocalDateTime.now().plusMinutes(5);
-
-        OtpData otpData = new OtpData(otp, expiry);
-
-        // Store against email
-        otpStore.put(
-                normalizeEmail(user.getEmail()),
-                otpData
+        OtpData otpData = new OtpData(
+                otp,
+                LocalDateTime.now().plusMinutes(5)
         );
 
-        // Store against normalized phone if available
+        String emailKey = normalizeEmail(user.getEmail());
+
+        otpStore.put(emailKey, otpData);
+
         if (user.getPhoneNumber() != null
                 && !user.getPhoneNumber().isBlank()) {
 
-            String normalizedPhone =
-                    normalizePhone(user.getPhoneNumber());
+            String normalizedPhone = normalizePhone(
+                    user.getPhoneNumber()
+            );
 
             otpStore.put(normalizedPhone, otpData);
 
-            // Send SMS when Twilio is configured
             if (twilioAccountSid != null
                     && !twilioAccountSid.isBlank()
                     && twilioAuthToken != null
@@ -334,7 +306,6 @@ public class AuthService {
                     && !twilioPhoneNumber.isBlank()) {
 
                 try {
-
                     Twilio.init(
                             twilioAccountSid,
                             twilioAuthToken
@@ -349,7 +320,6 @@ public class AuthService {
                     ).create();
 
                 } catch (Exception e) {
-
                     System.err.println(
                             "Twilio SMS delivery failed: "
                                     + e.getMessage()
@@ -358,21 +328,16 @@ public class AuthService {
             }
         }
 
-        // Send email when SendGrid is available
         try {
-
             if (sendGridEmailService != null) {
                 sendGridEmailService.sendOtpEmail(
                         user.getEmail(),
                         otp
                 );
             }
-
         } catch (Exception e) {
-
             System.err.println(
-                    "SendGrid OTP delivery failed: "
-                            + e.getMessage()
+                    "OTP email delivery failed: " + e.getMessage()
             );
         }
     }
@@ -386,7 +351,7 @@ public class AuthService {
         User user = userRepository.findByEmail(
                 normalizeEmail(email)
         ).orElseThrow(() ->
-                new RuntimeException("User not found")
+                new RuntimeException("User not found.")
         );
 
         sendOtpToUser(user);
@@ -413,27 +378,18 @@ public class AuthService {
                 || identifier.isBlank()
                 || otp == null
                 || otp.isBlank()) {
-
             return false;
         }
 
-        String trimmedIdentifier = identifier.trim();
+        String value = identifier.trim();
 
         List<String> possibleKeys = new ArrayList<>();
 
-        if (trimmedIdentifier.contains("@")) {
-
-            possibleKeys.add(
-                    normalizeEmail(trimmedIdentifier)
-            );
-
+        if (value.contains("@")) {
+            possibleKeys.add(normalizeEmail(value));
         } else {
-
-            possibleKeys.add(
-                    normalizePhone(trimmedIdentifier)
-            );
-
-            possibleKeys.add(trimmedIdentifier);
+            possibleKeys.add(normalizePhone(value));
+            possibleKeys.add(value);
         }
 
         for (String key : possibleKeys) {
@@ -445,21 +401,12 @@ public class AuthService {
             }
 
             if (otpData.expiryTime.isBefore(LocalDateTime.now())) {
-
                 removeOtp(otpData);
-
                 return false;
             }
 
             if (otpData.otp.equals(otp.trim())) {
-
-                /*
-                 * Remove every key referencing this same OTP.
-                 * This prevents reuse through email after
-                 * verification using the phone number, or vice versa.
-                 */
                 removeOtp(otpData);
-
                 return true;
             }
         }
@@ -468,7 +415,6 @@ public class AuthService {
     }
 
     private void removeOtp(OtpData otpData) {
-
         otpStore.entrySet().removeIf(
                 entry -> entry.getValue() == otpData
         );
@@ -487,28 +433,24 @@ public class AuthService {
 
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() ->
-                        new RuntimeException("User not found")
+                        new RuntimeException("User not found.")
                 );
 
-        /*
-         * Check approval and registration before issuing
-         * an authenticated session.
-         */
         ensureLoginAllowed(user);
 
-        boolean verified = verifyOtp(normalizedEmail, otp);
-
-        if (!verified) {
-            throw new RuntimeException(
-                    "Invalid or expired OTP"
-            );
+        if (!verifyOtp(normalizedEmail, otp)) {
+            throw new RuntimeException("Invalid or expired OTP.");
         }
 
         return createAuthResponse(
                 user,
-                "OTP verified successfully"
+                "OTP verified successfully."
         );
     }
+
+    // =========================================================
+    // LOGIN APPROVAL CHECK
+    // =========================================================
 
     private void ensureLoginAllowed(User user) {
 
@@ -520,8 +462,8 @@ public class AuthService {
 
         if (user.getStatus() != AccountStatus.APPROVED) {
             throw new AccountNotApprovedException(
-                    "Your CrediCore account is awaiting Admin approval. " +
-                            "For assistance, please contact CrediCore support on 0722612266."
+                    "Your CrediCore account is awaiting Admin approval. "
+                            + "For assistance, please contact CrediCore support on 0722612266."
             );
         }
 
@@ -531,7 +473,7 @@ public class AuthService {
             );
         }
 
-        if (Boolean.FALSE.equals(user.getRegistrationCompleted())) {
+        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
             throw new AccountNotApprovedException(
                     "Registration is incomplete. Please complete your registration invitation."
             );
@@ -576,7 +518,7 @@ public class AuthService {
         User existingUser = userRepository.findByEmail(
                 normalizeEmail(authenticatedEmail)
         ).orElseThrow(() ->
-                new RuntimeException("User not found")
+                new RuntimeException("User not found.")
         );
 
         if (request == null) {
@@ -589,22 +531,16 @@ public class AuthService {
         String phoneNumber = request.get("phoneNumber");
 
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Name is required"
-            );
+            throw new IllegalArgumentException("Name is required.");
         }
 
         if (name.trim().length() > 150) {
-            throw new IllegalArgumentException(
-                    "Name is too long"
-            );
+            throw new IllegalArgumentException("Name is too long.");
         }
 
-        if (phoneNumber != null
-                && phoneNumber.trim().length() > 30) {
-
+        if (phoneNumber != null && phoneNumber.trim().length() > 30) {
             throw new IllegalArgumentException(
-                    "Phone number is too long"
+                    "Phone number is too long."
             );
         }
 
@@ -634,43 +570,35 @@ public class AuthService {
         User user = userRepository.findByEmail(
                 normalizeEmail(authenticatedEmail)
         ).orElseThrow(() ->
-                new RuntimeException("User not found")
+                new RuntimeException("User not found.")
         );
 
-        if (currentPassword == null
-                || currentPassword.isBlank()) {
-
+        if (currentPassword == null || currentPassword.isBlank()) {
             throw new IllegalArgumentException(
-                    "Current password is required"
+                    "Current password is required."
             );
         }
 
         validatePassword(newPassword);
 
-        if (!passwordEncoder.matches(
+        if (user.getPassword() == null
+                || !passwordEncoder.matches(
                 currentPassword,
                 user.getPassword()
         )) {
 
             throw new IllegalArgumentException(
-                    "Current password is incorrect"
+                    "Current password is incorrect."
             );
         }
 
-        if (passwordEncoder.matches(
-                newPassword,
-                user.getPassword()
-        )) {
-
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
             throw new IllegalArgumentException(
-                    "New password must be different from the current password"
+                    "New password must be different from the current password."
             );
         }
 
-        user.setPassword(
-                passwordEncoder.encode(newPassword)
-        );
-
+        user.setPassword(passwordEncoder.encode(newPassword));
         userRepository.save(user);
     }
 
@@ -697,7 +625,6 @@ public class AuthService {
     // =========================================================
 
     private String generateOtp() {
-
         return String.format(
                 "%06d",
                 SECURE_RANDOM.nextInt(1_000_000)
@@ -711,9 +638,7 @@ public class AuthService {
     private String normalizeEmail(String email) {
 
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Email is required."
-            );
+            throw new IllegalArgumentException("Email is required.");
         }
 
         return email.trim().toLowerCase(Locale.ROOT);
@@ -759,68 +684,97 @@ public class AuthService {
     }
 
     // =========================================================
-    // VERIFY ACCOUNT FOR PASSWORD RESET
+    // VERIFY NATIONAL ID FOR PASSWORD RECOVERY
     // =========================================================
 
-    public void verifyAccount(
+    public void verifyNationalId(
             String email,
-            String accountNumber
+            String nationalId
     ) {
 
-        User user = userRepository.findByEmail(
-                normalizeEmail(email)
-        ).orElseThrow(() ->
-                new RuntimeException("Email not found.")
-        );
+        String normalizedEmail = normalizeEmail(email);
 
-        Account account = accountRepository
-                .findByAccountNumber(accountNumber)
+        if (nationalId == null || nationalId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "National ID number is required."
+            );
+        }
+
+        String normalizedNationalId = nationalId.trim();
+
+        if (!normalizedNationalId.matches("^\\d{8,9}$")) {
+            throw new IllegalArgumentException(
+                    "National ID must contain 8 or 9 digits."
+            );
+        }
+
+        User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() ->
-                        new RuntimeException("Account number not found.")
+                        new IllegalArgumentException(
+                                "The supplied details could not be verified."
+                        )
                 );
 
-        if (!Objects.equals(
-                user.getNationalId(),
-                account.getNationalId()
-        )) {
+        String registeredNationalId = user.getNationalId() == null
+                ? ""
+                : user.getNationalId().trim();
 
-            throw new RuntimeException(
-                    "Email and account number do not match."
+        if (!registeredNationalId.equals(normalizedNationalId)) {
+            throw new IllegalArgumentException(
+                    "The supplied details could not be verified."
+            );
+        }
+
+        if (user.getPassword() == null
+                || user.getPassword().isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "Password recovery is unavailable for this account. Please contact support."
             );
         }
     }
 
     // =========================================================
-    // RESET PASSWORD USING BANK ACCOUNT
+    // RESET PASSWORD USING EMAIL + NATIONAL ID
     // =========================================================
 
-    public void resetPasswordUsingAccount(
+    @Transactional
+    public void resetPasswordUsingNationalId(
             String email,
-            String accountNumber,
+            String nationalId,
             String newPassword
     ) {
 
         validatePassword(newPassword);
 
-        verifyAccount(email, accountNumber);
+        String normalizedEmail = normalizeEmail(email);
 
-        User user = userRepository.findByEmail(
-                normalizeEmail(email)
-        ).orElseThrow(() ->
-                new RuntimeException("User not found.")
-        );
+        verifyNationalId(normalizedEmail, nationalId);
 
-        user.setPassword(
-                passwordEncoder.encode(newPassword)
-        );
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "The supplied details could not be verified."
+                        )
+                );
+
+        if (passwordEncoder.matches(
+                newPassword,
+                user.getPassword()
+        )) {
+            throw new IllegalArgumentException(
+                    "Your new password must be different from your current password."
+            );
+        }
+
+        user.setPassword(passwordEncoder.encode(newPassword));
 
         userRepository.save(user);
     }
 
-
     // =========================================================
-// SUSPEND USER
-// =========================================================
+    // SUSPEND USER
+    // =========================================================
 
     @Transactional
     public Map<String, Object> suspendUser(Long userId) {
@@ -853,10 +807,9 @@ public class AuthService {
         );
     }
 
-
-// =========================================================
-// REACTIVATE USER AFTER PAYMENT
-// =========================================================
+    // =========================================================
+    // REACTIVATE USER
+    // =========================================================
 
     @Transactional
     public Map<String, Object> reactivateUser(Long userId) {
@@ -878,7 +831,7 @@ public class AuthService {
             );
         }
 
-        if (Boolean.FALSE.equals(user.getRegistrationCompleted())) {
+        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
             throw new IllegalArgumentException(
                     "Registration must be completed before reactivation."
             );
@@ -895,10 +848,9 @@ public class AuthService {
         );
     }
 
-
-// =========================================================
-// PERMANENTLY DELETE USER
-// =========================================================
+    // =========================================================
+    // PERMANENTLY DELETE USER
+    // =========================================================
 
     @Transactional
     public void permanentlyDeleteUser(Long userId) {
@@ -908,15 +860,10 @@ public class AuthService {
                         new RuntimeException("User not found.")
                 );
 
-        // Remove the linked staff profile first, if one exists.
         staffRepository.findByUser_Id(userId)
                 .ifPresent(staffRepository::delete);
 
-        // Attempt to delete the central user record.
-        // Other protected database relationships may still prevent this.
         userRepository.delete(user);
-
-        // Force database constraint checks before returning.
         userRepository.flush();
     }
 }

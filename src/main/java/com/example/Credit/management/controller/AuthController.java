@@ -1,9 +1,7 @@
 package com.example.Credit.management.controller;
 import com.example.Credit.management.Model.*;
-import com.example.Credit.management.Repository.AccountRepository;
 import com.example.Credit.management.Repository.UserRepository;
 import com.example.Credit.management.SecConfig.AuthResponse;
-import com.example.Credit.management.SecConfig.JwtUtil;
 import com.example.Credit.management.services.AuthService;
 import com.example.Credit.management.services.CloudinaryImageStorageService;
 import com.example.Credit.management.services.StaffOnboardingService;
@@ -20,7 +18,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -28,8 +25,6 @@ public class AuthController {
 
     private final AuthService authService;
     private final UserRepository userRepository;
-    private final AccountRepository accountRepository;
-    private final JwtUtil jwtUtil;
     private final CloudinaryImageStorageService cloudinaryStorage;
     private final StaffOnboardingService staffOnboardingService;
 
@@ -37,15 +32,11 @@ public class AuthController {
     public AuthController(
             AuthService authService,
             UserRepository userRepository,
-            AccountRepository accountRepository,
-            JwtUtil jwtUtil,
             CloudinaryImageStorageService cloudinaryStorage,
             StaffOnboardingService staffOnboardingService
     ) {
         this.authService = authService;
         this.userRepository = userRepository;
-        this.accountRepository = accountRepository;
-        this.jwtUtil = jwtUtil;
         this.cloudinaryStorage = cloudinaryStorage;
         this.staffOnboardingService = staffOnboardingService;
     }
@@ -69,7 +60,6 @@ public class AuthController {
     public ResponseEntity<?> login(
             @RequestBody LoginRequest request
     ) {
-
         boolean SKIP_OTP = true;
 
         if (SKIP_OTP) {
@@ -78,8 +68,7 @@ public class AuthController {
             );
         }
 
-        return ResponseEntity
-                .status(HttpStatus.SERVICE_UNAVAILABLE)
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(Map.of(
                         "message",
                         "OTP login temporarily disabled"
@@ -90,12 +79,6 @@ public class AuthController {
     // STAFF ONBOARDING - ADMIN ONLY
     // =====================================================
 
-    /**
-     * Creates a staff User, linked Staff profile and invitation.
-     *
-     * The administrator receives the invitation URL whether
-     * email delivery is enabled or not.
-     */
     @PostMapping("/admin/staff")
     public ResponseEntity<?> createStaffInvitation(
             @RequestBody StaffInvitationRequest request
@@ -108,22 +91,20 @@ public class AuthController {
                 .body(response);
     }
 
-
     // =====================================================
-// GET STAFF DIRECTORY - ADMIN ONLY
-// =====================================================
+    // GET STAFF DIRECTORY
+    // =====================================================
 
     @GetMapping("/admin/staff")
     public ResponseEntity<?> getAllStaff() {
-
         return ResponseEntity.ok(
                 staffOnboardingService.getAllStaff()
         );
     }
 
-// =====================================================
-// REGENERATE STAFF INVITATION - ADMIN ONLY
-// =====================================================
+    // =====================================================
+    // REGENERATE STAFF INVITATION
+    // =====================================================
 
     @PostMapping("/admin/staff/{userId}/invitation")
     public ResponseEntity<?> regenerateStaffInvitation(
@@ -131,38 +112,35 @@ public class AuthController {
             @RequestParam(defaultValue = "false") boolean sendEmail
     ) {
 
-        Map<String, Object> response =
+        return ResponseEntity.ok(
                 staffOnboardingService.regenerateStaffInvitation(
                         userId,
                         sendEmail
-                );
-
-        return ResponseEntity.ok(response);
+                )
+        );
     }
 
     // =====================================================
-    // VALIDATE STAFF INVITATION - PUBLIC
+    // VALIDATE STAFF INVITATION
     // =====================================================
 
     @GetMapping("/invitations/validate")
     public ResponseEntity<?> validateStaffInvitation(
             @RequestParam("token") String token
     ) {
-
         return ResponseEntity.ok(
                 staffOnboardingService.validateInvitation(token)
         );
     }
 
     // =====================================================
-    // COMPLETE STAFF INVITATION - PUBLIC
+    // COMPLETE STAFF INVITATION
     // =====================================================
 
     @PostMapping("/invitations/complete")
     public ResponseEntity<?> completeStaffInvitation(
             @RequestBody CompleteInvitationRequest request
     ) {
-
         return ResponseEntity.ok(
                 staffOnboardingService.completeInvitation(request)
         );
@@ -172,13 +150,6 @@ public class AuthController {
     // ROLE ASSIGNMENT
     // =====================================================
 
-    /**
-     * Privileged staff roles must be assigned through the
-     * administrator staff invitation workflow.
-     *
-     * This endpoint is retained for compatibility, but cannot
-     * be used to bypass staff onboarding.
-     */
     @PutMapping("/users/{id}/role")
     public ResponseEntity<?> assignRole(
             @PathVariable Long id,
@@ -191,7 +162,9 @@ public class AuthController {
                         "User not found"
                 ));
 
-        String roleName = request.get("role");
+        String roleName = request == null
+                ? null
+                : request.get("role");
 
         if (roleName == null || roleName.isBlank()) {
             return ResponseEntity.badRequest().body(
@@ -230,12 +203,9 @@ public class AuthController {
         }
 
         return ResponseEntity.ok(Map.of(
-                "message",
-                "User already has the applicant role.",
-                "userId",
-                user.getId(),
-                "role",
-                user.getRole().name()
+                "message", "User already has the applicant role.",
+                "userId", user.getId(),
+                "role", user.getRole().name()
         ));
     }
 
@@ -248,7 +218,9 @@ public class AuthController {
             @RequestBody Map<String, String> request
     ) {
 
-        String email = request.get("email");
+        String email = request == null
+                ? null
+                : request.get("email");
 
         if (email == null || email.isBlank()) {
             return ResponseEntity.badRequest().body(
@@ -270,8 +242,13 @@ public class AuthController {
             @RequestBody Map<String, String> request
     ) {
 
-        String email = request.get("email");
-        String otp = request.get("otp");
+        String email = request == null
+                ? null
+                : request.get("email");
+
+        String otp = request == null
+                ? null
+                : request.get("otp");
 
         AuthResponse response =
                 authService.verifyOtpAndReturnSession(email, otp);
@@ -280,7 +257,93 @@ public class AuthController {
     }
 
     // =====================================================
-    // UPLOAD LOGGED-IN USER PROFILE PHOTO - CLOUDINARY
+    // VERIFY NATIONAL ID FOR PASSWORD RECOVERY
+    // =====================================================
+
+    @PostMapping("/verify-national-id")
+    public ResponseEntity<?> verifyNationalId(
+            @RequestBody VerifyNationalIdRequest request
+    ) {
+
+        try {
+            if (request == null
+                    || request.getEmail() == null
+                    || request.getEmail().isBlank()
+                    || request.getNationalId() == null
+                    || request.getNationalId().isBlank()) {
+
+                return ResponseEntity.badRequest().body(Map.of(
+                        "verified", false,
+                        "message", "Email and National ID are required."
+                ));
+            }
+
+            authService.verifyNationalId(
+                    request.getEmail(),
+                    request.getNationalId()
+            );
+
+            return ResponseEntity.ok(Map.of(
+                    "verified", true,
+                    "message", "National ID verified successfully."
+            ));
+
+        } catch (IllegalArgumentException ex) {
+
+            return ResponseEntity.badRequest().body(Map.of(
+                    "verified", false,
+                    "message", ex.getMessage()
+            ));
+        }
+    }
+
+    // =====================================================
+    // FORGOT PASSWORD - NATIONAL ID
+    // =====================================================
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<?> forgotPassword(
+            @RequestBody ForgotPasswordRequest request
+    ) {
+
+        try {
+            if (request == null
+                    || request.getEmail() == null
+                    || request.getEmail().isBlank()
+                    || request.getNationalId() == null
+                    || request.getNationalId().isBlank()
+                    || request.getNewPassword() == null
+                    || request.getNewPassword().isBlank()) {
+
+                return ResponseEntity.badRequest().body(Map.of(
+                        "success", false,
+                        "message",
+                        "Email, National ID and new password are required."
+                ));
+            }
+
+            authService.resetPasswordUsingNationalId(
+                    request.getEmail(),
+                    request.getNationalId(),
+                    request.getNewPassword()
+            );
+
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "message", "Password reset successfully."
+            ));
+
+        } catch (IllegalArgumentException ex) {
+
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", ex.getMessage()
+            ));
+        }
+    }
+
+    // =====================================================
+    // UPLOAD PROFILE IMAGE - CLOUDINARY
     // =====================================================
 
     @PostMapping(
@@ -292,32 +355,46 @@ public class AuthController {
             Authentication authentication
     ) {
 
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-
+        if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of(
-                            "message",
-                            "Authentication required."
-                    ));
+                    .body(Map.of("message", "Authentication required."));
         }
 
         if (image == null || image.isEmpty()) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of(
-                            "message",
-                            "Please select an image."
-                    ));
+            return ResponseEntity.badRequest().body(
+                    Map.of("message", "Please select an image.")
+            );
         }
 
-        String email = authentication.getName();
+        String contentType = image.getContentType();
 
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "User not found."
-                ));
+        if (contentType == null
+                || !List.of(
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+        ).contains(contentType)) {
+
+            return ResponseEntity.badRequest().body(
+                    Map.of(
+                            "message",
+                            "Only JPEG, PNG and WebP images are allowed."
+                    )
+            );
+        }
+
+        if (image.getSize() > 5L * 1024 * 1024) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("message", "Image must not exceed 5 MB.")
+            );
+        }
+
+        User user = userRepository.findByEmail(
+                authentication.getName()
+        ).orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "User not found."
+        ));
 
         String imageUrl = cloudinaryStorage.upload(
                 image,
@@ -328,10 +405,8 @@ public class AuthController {
         userRepository.save(user);
 
         return ResponseEntity.ok(Map.of(
-                "message",
-                "Profile photo updated successfully.",
-                "userImageUrl",
-                imageUrl
+                "message", "Profile photo updated successfully.",
+                "userImageUrl", imageUrl
         ));
     }
 
@@ -344,15 +419,9 @@ public class AuthController {
             Authentication authentication
     ) {
 
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-
+        if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of(
-                            "message",
-                            "Authentication required"
-                    ));
+                    .body(Map.of("message", "Authentication required."));
         }
 
         return ResponseEntity.ok(
@@ -370,15 +439,9 @@ public class AuthController {
             Authentication authentication
     ) {
 
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-
+        if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of(
-                            "message",
-                            "Authentication required"
-                    ));
+                    .body(Map.of("message", "Authentication required."));
         }
 
         return ResponseEntity.ok(
@@ -399,15 +462,15 @@ public class AuthController {
             Authentication authentication
     ) {
 
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-
+        if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of(
-                            "message",
-                            "Authentication required"
-                    ));
+                    .body(Map.of("message", "Authentication required."));
+        }
+
+        if (request == null) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("message", "Password details are required.")
+            );
         }
 
         authService.changePassword(
@@ -417,12 +480,12 @@ public class AuthController {
         );
 
         return ResponseEntity.ok(
-                Map.of("message", "Password changed successfully")
+                Map.of("message", "Password changed successfully.")
         );
     }
 
     // =====================================================
-    // GET ALL USERS - SAFE RESPONSE
+    // GET ALL USERS
     // =====================================================
 
     @GetMapping("/users/all")
@@ -437,7 +500,7 @@ public class AuthController {
     }
 
     // =====================================================
-    // GET PENDING USERS - SAFE RESPONSE
+    // GET PENDING USERS
     // =====================================================
 
     @GetMapping("/users/pending")
@@ -473,28 +536,21 @@ public class AuthController {
                         "User not found"
                 ));
 
-        if (Boolean.FALSE.equals(user.getRegistrationCompleted())) {
-            return ResponseEntity.badRequest().body(
-                    Map.of(
-                            "success",
-                            false,
-                            "message",
-                            "This user must complete registration before approval."
-                    )
-            );
+        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message",
+                    "This user must complete registration before approval."
+            ));
         }
 
         user.setStatus(AccountStatus.APPROVED);
         userRepository.save(user);
 
-        return ResponseEntity.ok(
-                Map.of(
-                        "success",
-                        true,
-                        "message",
-                        "User approved successfully."
-                )
-        );
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "User approved successfully."
+        ));
     }
 
     // =====================================================
@@ -521,47 +577,43 @@ public class AuthController {
     }
 
     // =====================================================
-// SUSPEND USER - ADMIN
-// =====================================================
+    // SUSPEND USER
+    // =====================================================
 
     @PutMapping("/suspend/{id}")
-    public ResponseEntity<?> suspendUser(@PathVariable Long id) {
-
-        return ResponseEntity.ok(
-                authService.suspendUser(id)
-        );
+    public ResponseEntity<?> suspendUser(
+            @PathVariable Long id
+    ) {
+        return ResponseEntity.ok(authService.suspendUser(id));
     }
 
-
-// =====================================================
-// REACTIVATE USER - ADMIN
-// =====================================================
+    // =====================================================
+    // REACTIVATE USER
+    // =====================================================
 
     @PutMapping("/reactivate/{id}")
-    public ResponseEntity<?> reactivateUser(@PathVariable Long id) {
-
-        return ResponseEntity.ok(
-                authService.reactivateUser(id)
-        );
+    public ResponseEntity<?> reactivateUser(
+            @PathVariable Long id
+    ) {
+        return ResponseEntity.ok(authService.reactivateUser(id));
     }
 
-// =====================================================
-// DELETE USER - SAFE PERMANENT DELETION
-// =====================================================
+    // =====================================================
+    // DELETE USER
+    // =====================================================
 
     @DeleteMapping("/delete/{id}")
-    public ResponseEntity<?> deleteUser(@PathVariable Long id) {
+    public ResponseEntity<?> deleteUser(
+            @PathVariable Long id
+    ) {
 
         try {
-
             authService.permanentlyDeleteUser(id);
 
-            return ResponseEntity.ok(
-                    Map.of(
-                            "success", true,
-                            "message", "User deleted successfully."
-                    )
-            );
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "message", "User deleted successfully."
+            ));
 
         } catch (DataIntegrityViolationException ex) {
 
@@ -574,54 +626,14 @@ public class AuthController {
 
         } catch (RuntimeException ex) {
 
-            return ResponseEntity.badRequest()
-                    .body(Map.of(
-                            "success", false,
-                            "message", ex.getMessage()
-                    ));
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message",
+                    ex.getMessage() == null
+                            ? "Unable to delete user."
+                            : ex.getMessage()
+            ));
         }
-    }
-
-    // =====================================================
-    // VERIFY ACCOUNT
-    // =====================================================
-
-    @PostMapping("/verify-account")
-    public ResponseEntity<?> verifyAccount(
-            @RequestBody VerifyAccountRequest request
-    ) {
-
-        authService.verifyAccount(
-                request.getEmail(),
-                request.getAccountNumber()
-        );
-
-        return ResponseEntity.ok(Map.of(
-                "verified",
-                true,
-                "message",
-                "Account verified successfully."
-        ));
-    }
-
-    // =====================================================
-    // FORGOT PASSWORD
-    // =====================================================
-
-    @PostMapping("/forgot-password")
-    public ResponseEntity<?> forgotPassword(
-            @RequestBody ForgotPasswordRequest request
-    ) {
-
-        authService.resetPasswordUsingAccount(
-                request.getEmail(),
-                request.getAccountNumber(),
-                request.getNewPassword()
-        );
-
-        return ResponseEntity.ok(
-                Map.of("message", "Password reset successfully.")
-        );
     }
 
     // =====================================================
@@ -656,5 +668,14 @@ public class AuthController {
         return response;
     }
 
+    // =====================================================
+    // AUTHENTICATION HELPER
+    // =====================================================
 
+    private boolean isAuthenticated(Authentication authentication) {
+
+        return authentication != null
+                && authentication.isAuthenticated()
+                && !"anonymousUser".equals(authentication.getPrincipal());
+    }
 }
