@@ -47,4 +47,7 @@ public class User {
     private LocalDateTime registrationTokenExpiry;
 
     private LocalDateTime registrationCompletedAt;
+
+    @Column(name = "last_login_at")
+    private LocalDateTime lastLoginAt;
 }

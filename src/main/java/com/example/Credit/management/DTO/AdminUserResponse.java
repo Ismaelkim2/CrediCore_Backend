@@ -1,4 +1,5 @@
 package com.example.Credit.management.DTO;
+
 import java.time.LocalDateTime;
 
 public record AdminUserResponse(
@@ -11,5 +12,7 @@ public record AdminUserResponse(
         String status,
         String userImageUrl,
         Boolean registrationCompleted,
-        LocalDateTime registrationCompletedAt
+        LocalDateTime registrationCompletedAt,
+        LocalDateTime lastLoginAt,
+        Long daysSinceLastLogin
 ) {}

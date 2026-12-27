@@ -1,6 +1,4 @@
-
 package com.example.Credit.management.services;
-
 import com.example.Credit.management.DTO.AdminUserResponse;
 import com.example.Credit.management.Model.*;
 import com.example.Credit.management.Repository.AccountRepository;
@@ -17,11 +15,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -503,14 +502,21 @@ public class AuthService {
         }
     }
 
-    // =========================================================
-    // AUTHENTICATION RESPONSE
-    // =========================================================
+// =========================================================
+// AUTHENTICATION RESPONSE + LAST LOGIN TRACKING
+// =========================================================
 
     private AuthResponse createAuthResponse(
             User user,
             String message
     ) {
+
+        // Record the successful login timestamp.
+        user.setLastLoginAt(
+                LocalDateTime.now(ZoneId.of("Africa/Nairobi"))
+        );
+
+        userRepository.save(user);
 
         String token = jwtUtil.generateToken(
                 user.getEmail(),
@@ -1053,18 +1059,45 @@ public class AuthService {
         userRepository.flush();
     }
 
+// =========================================================
+// ADMIN USER RESPONSE WITH LOGIN ACTIVITY
+// =========================================================
+
     public AdminUserResponse toAdminUserResponse(User user) {
+
+        LocalDateTime lastLoginAt = user.getLastLoginAt();
+
+        Long daysSinceLastLogin = null;
+
+        if (lastLoginAt != null) {
+
+            LocalDateTime currentTime = LocalDateTime.now(
+                    ZoneId.of("Africa/Nairobi")
+            );
+
+            daysSinceLastLogin = ChronoUnit.DAYS.between(
+                    lastLoginAt.toLocalDate(),
+                    currentTime.toLocalDate()
+            );
+        }
+
         return new AdminUserResponse(
                 user.getId(),
                 user.getNationalId(),
                 user.getName(),
                 user.getEmail(),
                 user.getPhoneNumber(),
-                user.getRole() != null ? user.getRole().name() : null,
-                user.getStatus() != null ? user.getStatus().name() : null,
+                user.getRole() != null
+                        ? user.getRole().name()
+                        : null,
+                user.getStatus() != null
+                        ? user.getStatus().name()
+                        : null,
                 user.getUserImageUrl(),
                 user.getRegistrationCompleted(),
-                user.getRegistrationCompletedAt()
+                user.getRegistrationCompletedAt(),
+                lastLoginAt,
+                daysSinceLastLogin
         );
     }
 
