@@ -7,7 +7,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
+import org.springframework.http.HttpMethod;
+
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -33,23 +36,48 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
+                // CORS
                 .cors(cors ->
                         cors.configurationSource(corsConfigurationSource())
                 )
+
+                // JWT-based authentication does not use CSRF sessions.
                 .csrf(csrf -> csrf.disable())
 
+                // Stateless authentication
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+
+                // Authorization rules
                 .authorizeHttpRequests(auth -> auth
 
-                        // PUBLIC AUTHENTICATION AND STAFF INVITATIONS
+                        // Allow browser preflight requests.
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+
+                        // PUBLIC AUTHENTICATION
                         .requestMatchers(
+                                HttpMethod.POST,
                                 "/api/auth/login",
                                 "/api/auth/register",
                                 "/api/auth/send-otp",
                                 "/api/auth/verify-otp",
+                                "/api/auth/verify-national-id",
                                 "/api/auth/forgot-password",
                                 "/api/auth/verify-account",
                                 "/api/auth/invitations/validate",
-                                "/api/auth/invitations/complete",
+                                "/api/auth/invitations/complete"
+                        ).permitAll()
+
+                        // Public authentication GET endpoints, if used.
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/auth/invitations/validate",
+                                "/api/auth/verify-account"
+                        ).permitAll()
+
+                        // Public WebSocket and uploaded resources
+                        .requestMatchers(
                                 "/ws/**",
                                 "/uploads/**",
                                 "/api/accounts/image/**"
@@ -57,12 +85,12 @@ public class SecurityConfig {
 
                         // PUBLIC TENANT SELF-ONBOARDING
                         .requestMatchers(
-                                org.springframework.http.HttpMethod.GET,
+                                HttpMethod.GET,
                                 "/api/tenant/onboarding/invitations/validate"
                         ).permitAll()
 
                         .requestMatchers(
-                                org.springframework.http.HttpMethod.POST,
+                                HttpMethod.POST,
                                 "/api/tenant/onboarding/register"
                         ).permitAll()
 
@@ -77,15 +105,22 @@ public class SecurityConfig {
 
                         // STAFF CREATION
                         .requestMatchers(
-                                org.springframework.http.HttpMethod.POST,
+                                HttpMethod.POST,
                                 "/api/loans/staff"
                         ).hasRole("ADMIN")
 
                         // STAFF DIRECTORY
                         .requestMatchers(
-                                org.springframework.http.HttpMethod.GET,
+                                HttpMethod.GET,
                                 "/api/loans/staff"
                         ).hasAnyRole("ADMIN", "DATA_MANAGER")
+
+                        // SIGNED-IN PASSWORD CHANGE
+                        // Intentionally NOT public.
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/auth/change-password"
+                        ).authenticated()
 
                         // ALL OTHER TENANT MANAGEMENT ENDPOINTS
                         .requestMatchers("/api/tenant/**")
@@ -95,6 +130,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
 
+                // JWT authentication filter
                 .addFilterBefore(
                         jwtFilter,
                         UsernamePasswordAuthenticationFilter.class
@@ -111,8 +147,10 @@ public class SecurityConfig {
         config.setAllowedOrigins(List.of(
                 "http://localhost:4200",
 
-                // Previous deployments
+                // Previous deployment
                 "https://credit-management1.netlify.app",
+
+                // Current frontend deployment
                 "https://creditbank-frontend.onrender.com",
 
                 // CrediCore production domains
@@ -130,8 +168,13 @@ public class SecurityConfig {
         ));
 
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("Authorization"));
+
+        config.setExposedHeaders(List.of(
+                "Authorization"
+        ));
+
         config.setAllowCredentials(true);
+
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source =
@@ -144,9 +187,17 @@ public class SecurityConfig {
 
     @Bean
     public ApplicationRunner runner(Environment env) {
-        return args -> System.out.println(
-                ">>> SERVER PORT = " + env.getProperty("server.port")
-        );
+
+        return args -> {
+            System.out.println("======================================");
+            System.out.println("CREDICORE SECURITY CONFIGURATION");
+            System.out.println("SERVER PORT = " + env.getProperty("server.port"));
+            System.out.println("JWT AUTHENTICATION = STATELESS");
+            System.out.println("PUBLIC PASSWORD VERIFICATION = ENABLED");
+            System.out.println("PUBLIC PASSWORD RESET = ENABLED");
+            System.out.println("SIGNED-IN PASSWORD CHANGE = PROTECTED");
+            System.out.println("======================================");
+        };
     }
 
     @Configuration
