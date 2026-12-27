@@ -495,7 +495,7 @@ public class AuthService {
 
 // =========================================================
 // CHECK WHETHER LOGIN IS ALLOWED
-// ALL USERS MUST COMPLETE REGISTRATION AND BE APPROVED
+// ALL USERS MUST BE APPROVED BEFORE ACCESS
 // =========================================================
 
     private void ensureLoginAllowed(User user) {
@@ -506,45 +506,67 @@ public class AuthService {
             );
         }
 
+        // 1. Block suspended accounts.
         if (user.getStatus() == AccountStatus.SUSPENDED) {
             throw new AccountNotApprovedException(
                     "Your account has been suspended. Please contact the administrator."
             );
         }
 
+        // 2. Every account must have a configured role.
         if (user.getRole() == null) {
             throw new AccountNotApprovedException(
-                    "Your account role has not been configured. Contact the administrator."
+                    "Your account role has not been configured. Please contact the administrator."
             );
         }
 
-        // BOTH PUBLIC AND INVITED USERS MUST COMPLETE REGISTRATION.
-        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
-            throw new AccountNotApprovedException(
-                    "Your registration is incomplete. Please complete your registration before attempting to log in."
-            );
-        }
-
-        // ADMIN APPROVAL IS MANDATORY FOR EVERY ROLE.
+        // 3. Only approved accounts can access CrediCore.
         if (user.getStatus() != AccountStatus.APPROVED) {
 
-            if (user.getRole() == Role.TENANT_AGENT) {
+            // Registration must be completed before approval.
+            if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
+
                 throw new AccountNotApprovedException(
-                        "Your Tenant Agent account is awaiting administrator approval. You will be able to log in once your account has been approved."
+                        "Your registration is incomplete. Please complete your registration before attempting to log in."
                 );
             }
 
-            if (user.getRole() == Role.ADMIN
-                    || user.getRole() == Role.DATA_MANAGER) {
+            // Registration is complete, but approval is pending.
+            if (user.getStatus() == AccountStatus.PENDING) {
+
+                if (user.getRole() == Role.TENANT_AGENT) {
+                    throw new AccountNotApprovedException(
+                            "Your Tenant Agent account is awaiting administrator approval. You will be able to log in once your account has been approved."
+                    );
+                }
+
+                if (user.getRole() == Role.ADMIN
+                        || user.getRole() == Role.DATA_MANAGER) {
+
+                    throw new AccountNotApprovedException(
+                            "Your staff account is awaiting administrator approval. You will be able to log in once your account has been approved."
+                    );
+                }
+
                 throw new AccountNotApprovedException(
-                        "Your staff account is awaiting administrator approval. You will be able to log in once your account has been approved."
+                        "Your account is awaiting administrator approval."
                 );
             }
 
+            // Handle any unexpected account status.
             throw new AccountNotApprovedException(
-                    "Your account is awaiting administrator approval."
+                    "Your account is not active. Please contact the administrator."
             );
         }
+
+        /*
+         * IMPORTANT:
+         * An APPROVED account has already passed the administrator
+         * approval workflow. Older approved accounts may have a
+         * stale registrationCompleted value from previous versions.
+         *
+         * Do not lock these users out because of that legacy flag.
+         */
     }
 
 // =========================================================
