@@ -448,10 +448,6 @@ public class AuthService {
         );
     }
 
-    // =========================================================
-    // LOGIN APPROVAL CHECK
-    // =========================================================
-
     private void ensureLoginAllowed(User user) {
 
         if (user.getStatus() == AccountStatus.SUSPENDED) {
@@ -460,22 +456,42 @@ public class AuthService {
             );
         }
 
-        if (user.getStatus() != AccountStatus.APPROVED) {
-            throw new AccountNotApprovedException(
-                    "Your CrediCore account is awaiting Admin approval. "
-                            + "For assistance, please contact CrediCore support on 0722612266."
-            );
-        }
-
         if (user.getRole() == null) {
             throw new AccountNotApprovedException(
-                    "Account role has not been configured. Contact administrator."
+                    "Account role has not been configured. Contact the administrator."
             );
         }
 
-        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
+        boolean registrationIncomplete =
+                !Boolean.TRUE.equals(user.getRegistrationCompleted());
+
+        boolean hasInvitationToken =
+                user.getRegistrationTokenHash() != null
+                        && !user.getRegistrationTokenHash().isBlank();
+
+        /*
+         * Only block incomplete accounts that actually have
+         * an outstanding staff invitation.
+         *
+         * This preserves the invitation security workflow without
+         * locking out older approved accounts.
+         */
+        if (registrationIncomplete && hasInvitationToken) {
             throw new AccountNotApprovedException(
-                    "Registration is incomplete. Please complete your registration invitation."
+                    "Registration is incomplete. Please open your staff invitation link and complete registration."
+            );
+        }
+
+        if (user.getStatus() != AccountStatus.APPROVED) {
+
+            if (user.getRole() == Role.APPLICANT) {
+                throw new AccountNotApprovedException(
+                        "Your CrediCore application is awaiting administrator approval. For assistance, contact CrediCore support on 0722612266."
+                );
+            }
+
+            throw new AccountNotApprovedException(
+                    "Your staff account is awaiting administrator approval. Please contact the administrator."
             );
         }
     }

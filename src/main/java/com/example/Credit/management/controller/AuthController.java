@@ -452,36 +452,55 @@ public class AuthController {
         );
     }
 
-    // =====================================================
-    // CHANGE AUTHENTICATED USER PASSWORD
-    // =====================================================
-
     @PutMapping("/change-password")
     public ResponseEntity<?> changePassword(
-            @RequestBody Map<String, String> request,
+            @RequestBody(required = false) Map<String, String> request,
             Authentication authentication
     ) {
-
         if (!isAuthenticated(authentication)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("message", "Authentication required."));
+                    .body(Map.of(
+                            "success", false,
+                            "message", "Authentication required."
+                    ));
         }
 
         if (request == null) {
-            return ResponseEntity.badRequest().body(
-                    Map.of("message", "Password details are required.")
-            );
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Password details are required."
+            ));
         }
 
-        authService.changePassword(
-                authentication.getName(),
-                request.get("currentPassword"),
-                request.get("newPassword")
-        );
+        String currentPassword = request.get("currentPassword");
+        String newPassword = request.get("newPassword");
 
-        return ResponseEntity.ok(
-                Map.of("message", "Password changed successfully.")
-        );
+        if (currentPassword == null || currentPassword.isBlank()
+                || newPassword == null || newPassword.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Current password and new password are required."
+            ));
+        }
+
+        try {
+            authService.changePassword(
+                    authentication.getName(),
+                    currentPassword,
+                    newPassword
+            );
+
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "message", "Password changed successfully."
+            ));
+
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", ex.getMessage()
+            ));
+        }
     }
 
     // =====================================================
