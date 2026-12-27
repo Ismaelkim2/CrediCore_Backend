@@ -188,9 +188,9 @@ public class AuthController {
         );
     }
 
-    // =====================================================
-    // ROLE ASSIGNMENT
-    // =====================================================
+// =====================================================
+// ROLE ASSIGNMENT
+// =====================================================
 
     @PutMapping("/users/{id}/role")
     public ResponseEntity<?> assignRole(
@@ -221,37 +221,39 @@ public class AuthController {
                     roleName.trim().toUpperCase(Locale.ROOT)
             );
         } catch (IllegalArgumentException ex) {
-
             return ResponseEntity.badRequest().body(
                     Map.of("message", "Invalid role supplied")
             );
         }
 
-        if (requestedRole != Role.APPLICANT) {
+        // Publicly registered Tenant Agents retain their role.
+        if (user.getRole() == Role.TENANT_AGENT
+                && requestedRole == Role.TENANT_AGENT) {
 
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(
-                    Map.of(
-                            "message",
-                            "Staff roles must be assigned through the staff invitation workflow."
-                    )
-            );
+            return ResponseEntity.ok(Map.of(
+                    "message", "User already has the Tenant Agent role.",
+                    "userId", user.getId(),
+                    "role", user.getRole().name()
+            ));
         }
 
-        if (user.getRole() != Role.APPLICANT) {
+        // Existing applicants are not automatically converted.
+        if (user.getRole() == Role.APPLICANT
+                && requestedRole == Role.APPLICANT) {
 
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(
-                    Map.of(
-                            "message",
-                            "An existing staff role cannot be changed through this endpoint."
-                    )
-            );
+            return ResponseEntity.ok(Map.of(
+                    "message", "User already has the Applicant role.",
+                    "userId", user.getId(),
+                    "role", user.getRole().name()
+            ));
         }
 
-        return ResponseEntity.ok(Map.of(
-                "message", "User already has the applicant role.",
-                "userId", user.getId(),
-                "role", user.getRole().name()
-        ));
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                Map.of(
+                        "message",
+                        "Role changes must follow the authorized onboarding or administration workflow."
+                )
+        );
     }
 
     // =====================================================

@@ -12,6 +12,7 @@ import com.twilio.type.PhoneNumber;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,9 +70,12 @@ public class AuthService {
         }
     }
 
-    // =========================================================
-    // PUBLIC APPLICANT REGISTRATION
-    // =========================================================
+
+// =========================================================
+// PUBLIC TENANT AGENT REGISTRATION
+// All public registrations become TENANT_AGENT.
+// Accounts remain PENDING until administrator approval.
+// =========================================================
 
     @Transactional
     public Map<String, Object> register(RegisterRequest request) {
@@ -138,7 +142,9 @@ public class AuthService {
             );
         }
 
-        LocalDateTime completedAt = LocalDateTime.now();
+        LocalDateTime completedAt = LocalDateTime.now(
+                ZoneId.of("Africa/Nairobi")
+        );
 
         User user = User.builder()
                 .name(name)
@@ -146,8 +152,13 @@ public class AuthService {
                 .phoneNumber(phoneNumber)
                 .nationalId(nationalId)
                 .password(passwordEncoder.encode(password))
-                .role(Role.APPLICANT)
+
+                // PUBLIC REGISTRATION ROLE
+                .role(Role.TENANT_AGENT)
+
+                // ADMINISTRATOR MUST APPROVE FIRST
                 .status(AccountStatus.PENDING)
+
                 .registrationCompleted(true)
                 .registrationCompletedAt(completedAt)
                 .build();
@@ -157,10 +168,12 @@ public class AuthService {
         Map<String, Object> response = new HashMap<>();
 
         response.put("success", true);
+
         response.put(
                 "message",
-                "Registration successful. Your account is awaiting administrator approval."
+                "Registration successful. Your Tenant Agent account is awaiting administrator approval."
         );
+
         response.put("userId", savedUser.getId());
         response.put("name", savedUser.getName());
         response.put("email", savedUser.getEmail());
@@ -170,6 +183,7 @@ public class AuthService {
 
         return response;
     }
+
 
     // =========================================================
     // CURRENT USER PROFILE
@@ -241,40 +255,62 @@ public class AuthService {
         return response;
     }
 
+
     // =========================================================
     // PASSWORD LOGIN
     // =========================================================
 
     public AuthResponse loginAndReturnSession(LoginRequest request) {
 
+        final String invalidCredentialsMessage =
+                "We can't recognise your login credentials. Please check your email and password, then try again. If you continue experiencing difficulties, please contact the administrator for technical support.";
+
+        // Validate submitted credentials.
         if (request == null
                 || request.getEmail() == null
                 || request.getEmail().isBlank()
-                || request.getPassword() == null) {
+                || request.getPassword() == null
+                || request.getPassword().isBlank()) {
 
-            throw new RuntimeException("Invalid credentials.");
+            throw new BadCredentialsException(
+                    invalidCredentialsMessage
+            );
         }
 
+        // Normalize email before searching.
         String email = normalizeEmail(request.getEmail());
 
+        // Find user without exposing whether the email exists.
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
-                        new RuntimeException("Invalid credentials.")
+                        new BadCredentialsException(
+                                invalidCredentialsMessage
+                        )
                 );
 
+        // Verify password.
         if (user.getPassword() == null
                 || !passwordEncoder.matches(
                 request.getPassword(),
                 user.getPassword()
         )) {
 
-            throw new RuntimeException("Invalid credentials.");
+            throw new BadCredentialsException(
+                    invalidCredentialsMessage
+            );
         }
 
+        // Preserve existing approval, suspension and registration checks.
         ensureLoginAllowed(user);
 
-        return createAuthResponse(user, "Login successful.");
+        // Create session only after successful authentication
+        // and account approval.
+        return createAuthResponse(
+                user,
+                "Login successful."
+        );
     }
+
 
     // =========================================================
     // OTP DELIVERY
@@ -457,47 +493,56 @@ public class AuthService {
         );
     }
 
-    // =========================================================
-    // CHECK WHETHER LOGIN IS ALLOWED
-    // =========================================================
+// =========================================================
+// CHECK WHETHER LOGIN IS ALLOWED
+// ALL USERS MUST COMPLETE REGISTRATION AND BE APPROVED
+// =========================================================
 
     private void ensureLoginAllowed(User user) {
 
+        if (user == null) {
+            throw new AccountNotApprovedException(
+                    "User account could not be found."
+            );
+        }
+
         if (user.getStatus() == AccountStatus.SUSPENDED) {
             throw new AccountNotApprovedException(
-                    "Your account has been suspended. Please contact the administrator or confirm your subscription payment."
+                    "Your account has been suspended. Please contact the administrator."
             );
         }
 
         if (user.getRole() == null) {
             throw new AccountNotApprovedException(
-                    "Account role has not been configured. Contact the administrator."
+                    "Your account role has not been configured. Contact the administrator."
             );
         }
 
-        boolean registrationIncomplete =
-                !Boolean.TRUE.equals(user.getRegistrationCompleted());
-
-        boolean hasInvitationToken =
-                user.getRegistrationTokenHash() != null
-                        && !user.getRegistrationTokenHash().isBlank();
-
-        if (registrationIncomplete && hasInvitationToken) {
+        // BOTH PUBLIC AND INVITED USERS MUST COMPLETE REGISTRATION.
+        if (!Boolean.TRUE.equals(user.getRegistrationCompleted())) {
             throw new AccountNotApprovedException(
-                    "Registration is incomplete. Please open your staff invitation link and complete registration."
+                    "Your registration is incomplete. Please complete your registration before attempting to log in."
             );
         }
 
+        // ADMIN APPROVAL IS MANDATORY FOR EVERY ROLE.
         if (user.getStatus() != AccountStatus.APPROVED) {
 
-            if (user.getRole() == Role.APPLICANT) {
+            if (user.getRole() == Role.TENANT_AGENT) {
                 throw new AccountNotApprovedException(
-                        "Your CrediCore application is awaiting administrator approval. For assistance, contact CrediCore support on 0722612266."
+                        "Your Tenant Agent account is awaiting administrator approval. You will be able to log in once your account has been approved."
+                );
+            }
+
+            if (user.getRole() == Role.ADMIN
+                    || user.getRole() == Role.DATA_MANAGER) {
+                throw new AccountNotApprovedException(
+                        "Your staff account is awaiting administrator approval. You will be able to log in once your account has been approved."
                 );
             }
 
             throw new AccountNotApprovedException(
-                    "Your staff account is awaiting administrator approval. Please contact the administrator."
+                    "Your account is awaiting administrator approval."
             );
         }
     }

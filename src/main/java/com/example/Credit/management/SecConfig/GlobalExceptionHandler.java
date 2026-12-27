@@ -1,20 +1,25 @@
+
 package com.example.Credit.management.SecConfig;
 
 import com.example.Credit.management.services.AuthService;
 
 import jakarta.validation.ConstraintViolationException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
+
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -52,6 +57,28 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.status(status).body(response);
+    }
+
+    // =========================================================
+    // INVALID LOGIN CREDENTIALS
+    // HTTP 401 - UNAUTHORIZED
+    //
+    // Handles incorrect email/password combinations.
+    // Does not reveal whether an email exists.
+    // =========================================================
+
+    @ExceptionHandler(BadCredentialsException.class)
+    public ResponseEntity<ApiErrorResponse> handleBadCredentials(
+            BadCredentialsException ex
+    ) {
+
+        log.warn("Login attempt rejected due to invalid credentials.");
+
+        return buildResponse(
+                HttpStatus.UNAUTHORIZED,
+                "We can't recognise your login credentials. Please check your email and password, then try again. If you continue experiencing difficulties, please contact the administrator for technical support.",
+                Map.of()
+        );
     }
 
     // =========================================================
@@ -209,6 +236,7 @@ public class GlobalExceptionHandler {
 
     // =========================================================
     // OTHER RUNTIME EXCEPTIONS
+    //
     // Unexpected runtime failures must not become HTTP 400.
     // =========================================================
 

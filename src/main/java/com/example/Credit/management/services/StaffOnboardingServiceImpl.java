@@ -1,4 +1,3 @@
-
 package com.example.Credit.management.services;
 
 import com.example.Credit.management.Model.*;
@@ -20,12 +19,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.List;
 
 @Service
 public class StaffOnboardingServiceImpl implements StaffOnboardingService {
@@ -34,6 +34,9 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
             LoggerFactory.getLogger(StaffOnboardingServiceImpl.class);
 
     private static final int INVITATION_VALIDITY_HOURS = 24;
+
+    private static final ZoneId NAIROBI_ZONE =
+            ZoneId.of("Africa/Nairobi");
 
     private final UserRepository userRepository;
     private final StaffRepository staffRepository;
@@ -62,6 +65,11 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
     // =====================================================
     // CREATE STAFF AND GENERATE INVITATION
+    //
+    // Administrator selects the staff role.
+    // Account is created as PENDING.
+    // Staff member must complete registration.
+    // Administrator must subsequently approve the account.
     // =====================================================
 
     @Override
@@ -71,20 +79,27 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     ) {
 
         if (request == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Staff details are required."
-            );
+            throw badRequest("Staff details are required.");
         }
 
         String name = clean(request.getName());
+
         String email = clean(request.getEmail())
                 .toLowerCase(Locale.ROOT);
-        String nationalId = clean(request.getNationalId());
+
+        String nationalId = normalizeNationalId(
+                request.getNationalId()
+        );
+
         String phone = clean(request.getPhone());
+
         String department = clean(request.getDepartment());
 
         Role role = request.getRole();
+
+        // -------------------------------------------------
+        // VALIDATE REQUIRED FIELDS
+        // -------------------------------------------------
 
         if (name.isBlank()
                 || email.isBlank()
@@ -92,64 +107,83 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 || phone.isBlank()
                 || department.isBlank()) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+            throw badRequest(
                     "Name, email, national ID, phone and department are required."
             );
         }
 
-        if (!email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Enter a valid email address."
+        if (name.length() > 150) {
+            throw badRequest("Name cannot exceed 150 characters.");
+        }
+
+        if (email.length() > 254
+                || !email.matches(
+                "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+        )) {
+            throw badRequest("Enter a valid email address.");
+        }
+
+        if (phone.length() > 30) {
+            throw badRequest("Phone number cannot exceed 30 characters.");
+        }
+
+        if (department.length() > 150) {
+            throw badRequest("Department cannot exceed 150 characters.");
+        }
+
+        // -------------------------------------------------
+        // ONLY PERMITTED STAFF ROLES
+        // -------------------------------------------------
+
+        if (!isAllowedStaffRole(role)) {
+            throw badRequest(
+                    "Select a valid staff role: ADMIN, DATA_MANAGER or TENANT_AGENT."
             );
         }
 
-        if (role == null || role == Role.APPLICANT) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Select a valid staff role."
-            );
-        }
+        // -------------------------------------------------
+        // CHECK DUPLICATE RECORDS
+        // -------------------------------------------------
 
         if (userRepository.existsByEmail(email)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
+            throw conflict(
                     "A user with this email already exists."
             );
         }
 
         if (userRepository.existsByNationalId(nationalId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
+            throw conflict(
                     "A user with this national ID already exists."
             );
         }
 
         if (staffRepository.existsByEmailIgnoreCase(email)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
+            throw conflict(
                     "A staff profile with this email already exists."
             );
         }
 
-        // Generate a cryptographically secure invitation token.
+        // -------------------------------------------------
+        // GENERATE SECURE INVITATION TOKEN
+        // -------------------------------------------------
+
         String rawToken = generateToken();
 
-        // Store only the SHA-256 token hash.
         String tokenHash = hashToken(rawToken);
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = nowNairobi();
 
         LocalDateTime expiry = now.plusHours(
                 INVITATION_VALIDITY_HOURS
         );
 
-        /*
-         * Staff have not chosen their passwords yet.
-         * Store a random BCrypt hash temporarily.
-         */
+        // Staff have not selected their password yet.
+        // Store a random encoded temporary password.
         String temporaryPassword = generateToken();
+
+        // -------------------------------------------------
+        // CREATE USER ACCOUNT
+        // -------------------------------------------------
 
         User user = new User();
 
@@ -162,17 +196,25 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 passwordEncoder.encode(temporaryPassword)
         );
 
+        // Preserve the role selected by the administrator.
         user.setRole(role);
+
+        // All invited users must await administrator approval.
         user.setStatus(AccountStatus.PENDING);
 
+        // Registration is incomplete until the invitation is used.
         user.setRegistrationCompleted(false);
+        user.setRegistrationCompletedAt(null);
+
         user.setRegistrationTokenHash(tokenHash);
         user.setRegistrationTokenExpiry(expiry);
-        user.setRegistrationCompletedAt(null);
 
         User savedUser = userRepository.save(user);
 
-        // Create the linked staff business profile.
+        // -------------------------------------------------
+        // CREATE LINKED STAFF PROFILE
+        // -------------------------------------------------
+
         Staff staff = new Staff();
 
         staff.setName(name);
@@ -183,28 +225,44 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         Staff savedStaff = staffRepository.save(staff);
 
-        // Raw token is included only in the administrator response
-        // and the invitation email. It is never stored in the database.
+        // -------------------------------------------------
+        // BUILD INVITATION URL
+        // -------------------------------------------------
+
         String invitationUrl = buildInvitationUrl(rawToken);
 
         Map<String, Object> result = new LinkedHashMap<>();
 
         result.put("success", true);
-        result.put("message", "Staff invitation created successfully.");
+
+        result.put(
+                "message",
+                "Staff invitation created successfully. The account is awaiting registration and administrator approval."
+        );
+
         result.put("userId", savedUser.getId());
         result.put("staffId", savedStaff.getId());
-        result.put("name", name);
-        result.put("email", email);
-        result.put("role", role.name());
-        result.put("status", AccountStatus.PENDING.name());
+        result.put("name", savedUser.getName());
+        result.put("email", savedUser.getEmail());
+
+        result.put(
+                "role",
+                savedUser.getRole().name()
+        );
+
+        result.put(
+                "status",
+                savedUser.getStatus().name()
+        );
+
         result.put("registrationCompleted", false);
         result.put("invitationUrl", invitationUrl);
         result.put("expiresAt", expiry);
         result.put("deliveryStatus", "MANUAL_SHARE");
 
-        // =================================================
+        // -------------------------------------------------
         // OPTIONAL EMAIL DELIVERY
-        // =================================================
+        // -------------------------------------------------
 
         if (request.isSendEmail()) {
 
@@ -222,20 +280,21 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                 );
 
                 result.put("deliveryStatus", "EMAIL_SENT");
+
                 result.put(
                         "message",
-                        "Staff invitation created and email accepted by the email provider."
+                        "Staff invitation created and email accepted by the email provider. The account still requires administrator approval."
                 );
 
                 logger.info(
-                        "Staff invitation email request completed successfully for user ID {} and recipient {}.",
+                        "Staff invitation email request completed for user ID {} and recipient {}.",
                         savedUser.getId(),
                         email
                 );
 
             } catch (Exception ex) {
 
-                // Never log the invitation URL or raw token.
+                // Never log the raw invitation token or URL.
                 logger.error(
                         "Staff invitation email operation failed for user ID {} and recipient {}.",
                         savedUser.getId(),
@@ -264,6 +323,9 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
     // =====================================================
     // VALIDATE STAFF INVITATION
+    //
+    // This method only validates the invitation.
+    // It never approves or activates the account.
     // =====================================================
 
     @Override
@@ -278,13 +340,25 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         result.put("name", user.getName());
         result.put("email", user.getEmail());
         result.put("role", user.getRole().name());
-        result.put("expiresAt", user.getRegistrationTokenExpiry());
+        result.put("status", user.getStatus().name());
+
+        result.put(
+                "expiresAt",
+                user.getRegistrationTokenExpiry()
+        );
 
         return result;
     }
 
     // =====================================================
     // COMPLETE STAFF REGISTRATION
+    //
+    // IMPORTANT:
+    // 1. Role remains the role originally assigned by admin.
+    // 2. Registration becomes complete.
+    // 3. Invitation token is invalidated.
+    // 4. Account remains PENDING.
+    // 5. Administrator approval is still mandatory.
     // =====================================================
 
     @Override
@@ -294,56 +368,71 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     ) {
 
         if (request == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invitation details are required."
-            );
+            throw badRequest("Invitation details are required.");
         }
 
         String newPassword = request.getNewPassword();
+
         String confirmPassword = request.getConfirmPassword();
 
         if (newPassword == null
                 || confirmPassword == null
                 || newPassword.isBlank()) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+            throw badRequest(
                     "Password and password confirmation are required."
             );
         }
 
         if (!Objects.equals(newPassword, confirmPassword)) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Passwords do not match."
-            );
+            throw badRequest("Passwords do not match.");
         }
 
-        if (newPassword.length() < 8) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Password must contain at least 8 characters."
-            );
-        }
+        validatePassword(newPassword);
 
-        User user = findValidInvitationForUpdate(request.getToken());
+        // Lock the user record while completing registration.
+        User user = findValidInvitationForUpdate(
+                request.getToken()
+        );
+
+        // -------------------------------------------------
+        // SET USER-SELECTED PASSWORD
+        // -------------------------------------------------
 
         user.setPassword(
                 passwordEncoder.encode(newPassword)
         );
 
-        user.setRegistrationCompleted(true);
-        user.setRegistrationCompletedAt(LocalDateTime.now());
+        // -------------------------------------------------
+        // MARK REGISTRATION AS COMPLETE
+        // -------------------------------------------------
 
-        // Invalidate the invitation immediately after use.
+        user.setRegistrationCompleted(true);
+
+        user.setRegistrationCompletedAt(
+                nowNairobi()
+        );
+
+        // -------------------------------------------------
+        // INVALIDATE INVITATION
+        // -------------------------------------------------
+
         user.setRegistrationTokenHash(null);
+
         user.setRegistrationTokenExpiry(null);
 
-        // Registration completion is separate from approval.
+        // -------------------------------------------------
+        // ADMIN APPROVAL IS STILL REQUIRED
+        // -------------------------------------------------
+
         user.setStatus(AccountStatus.PENDING);
 
-        userRepository.save(user);
+        // IMPORTANT:
+        // Do not change user.getRole().
+        // The role assigned during invitation creation
+        // must remain unchanged.
+
+        User savedUser = userRepository.save(user);
 
         Map<String, Object> result = new LinkedHashMap<>();
 
@@ -351,30 +440,44 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         result.put(
                 "message",
-                "Registration completed. Your account is awaiting administrator approval."
+                "Registration completed successfully. Your account is awaiting administrator approval."
         );
 
-        result.put("userId", user.getId());
-        result.put("registrationCompleted", true);
-        result.put("status", AccountStatus.PENDING.name());
+        result.put("userId", savedUser.getId());
+
+        result.put(
+                "registrationCompleted",
+                Boolean.TRUE.equals(
+                        savedUser.getRegistrationCompleted()
+                )
+        );
+
+        result.put(
+                "registrationCompletedAt",
+                savedUser.getRegistrationCompletedAt()
+        );
+
+        result.put(
+                "role",
+                savedUser.getRole().name()
+        );
+
+        result.put(
+                "status",
+                savedUser.getStatus().name()
+        );
 
         return result;
     }
 
     // =====================================================
     // FIND AND VALIDATE INVITATION
+    // READ-ONLY VALIDATION
     // =====================================================
 
     private User findValidInvitation(String rawToken) {
 
-        if (rawToken == null || rawToken.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invitation token is required."
-            );
-        }
-
-        String tokenHash = hashToken(rawToken.trim());
+        String tokenHash = validateAndHashToken(rawToken);
 
         User user = userRepository
                 .findByRegistrationTokenHash(tokenHash)
@@ -383,41 +486,74 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                         "Invitation is invalid or has already been used."
                 ));
 
+        validateInvitationUser(user);
+
+        return user;
+    }
+
+    // =====================================================
+    // FIND INVITATION FOR UPDATE
+    // PREVENT CONCURRENT TOKEN REUSE
+    // =====================================================
+
+    private User findValidInvitationForUpdate(String rawToken) {
+
+        String tokenHash = validateAndHashToken(rawToken);
+
+        User user = userRepository
+                .findByRegistrationTokenHashForUpdate(tokenHash)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invitation is invalid or has already been used."
+                ));
+
+        validateInvitationUser(user);
+
+        return user;
+    }
+
+    // =====================================================
+    // CENTRAL INVITATION VALIDATION
+    // =====================================================
+
+    private void validateInvitationUser(User user) {
+
+        if (user == null) {
+            throw badRequest("Invitation is invalid.");
+        }
+
         if (user.getRegistrationTokenExpiry() == null
                 || !user.getRegistrationTokenExpiry().isAfter(
-                LocalDateTime.now()
+                nowNairobi()
         )) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "This invitation has expired."
+            throw badRequest(
+                    "This invitation has expired. Please request a new invitation from the administrator."
             );
         }
 
-        if (Boolean.TRUE.equals(user.getRegistrationCompleted())) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+        if (Boolean.TRUE.equals(
+                user.getRegistrationCompleted()
+        )) {
+
+            throw badRequest(
                     "Registration has already been completed."
             );
         }
 
-        if (user.getRole() == null
-                || user.getRole() == Role.APPLICANT) {
+        if (!isAllowedStaffRole(user.getRole())) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+            throw badRequest(
                     "This invitation is not valid for staff registration."
             );
         }
 
         if (user.getStatus() != AccountStatus.PENDING) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+
+            throw badRequest(
                     "This staff invitation is no longer active."
             );
         }
-
-        return user;
     }
 
     // =====================================================
@@ -436,8 +572,23 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     }
 
     // =====================================================
-    // TOKEN HASHING
+    // TOKEN VALIDATION AND HASHING
     // =====================================================
+
+    private String validateAndHashToken(String rawToken) {
+
+        if (rawToken == null || rawToken.isBlank()) {
+            throw badRequest("Invitation token is required.");
+        }
+
+        String token = rawToken.trim();
+
+        if (token.length() > 200) {
+            throw badRequest("Invitation token is invalid.");
+        }
+
+        return hashToken(token);
+    }
 
     private String hashToken(String token) {
 
@@ -474,13 +625,17 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
             );
         }
 
-        if (frontendBaseUrl == null || frontendBaseUrl.isBlank()) {
+        if (frontendBaseUrl == null
+                || frontendBaseUrl.isBlank()) {
+
             throw new IllegalStateException(
                     "Frontend base URL is not configured."
             );
         }
 
-        if (invitationPath == null || invitationPath.isBlank()) {
+        if (invitationPath == null
+                || invitationPath.isBlank()) {
+
             throw new IllegalStateException(
                     "Staff invitation path is not configured."
             );
@@ -495,10 +650,9 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
             path = "/" + path;
         }
 
-        // Prevent accidental query strings or fragments in the configured path.
         if (path.contains("?") || path.contains("#")) {
             throw new IllegalStateException(
-                    "Staff invitation path must not contain query parameters."
+                    "Staff invitation path must not contain query parameters or fragments."
             );
         }
 
@@ -511,71 +665,6 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     }
 
     // =====================================================
-    // INPUT NORMALIZATION
-    // =====================================================
-
-    private String clean(String value) {
-        return value == null ? "" : value.trim();
-    }
-
-    // =====================================================
-    // FIND INVITATION FOR UPDATE
-    // =====================================================
-
-    private User findValidInvitationForUpdate(String rawToken) {
-
-        if (rawToken == null || rawToken.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invitation token is required."
-            );
-        }
-
-        String tokenHash = hashToken(rawToken.trim());
-
-        User user = userRepository
-                .findByRegistrationTokenHashForUpdate(tokenHash)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Invitation is invalid or has already been used."
-                ));
-
-        if (user.getRegistrationTokenExpiry() == null
-                || !user.getRegistrationTokenExpiry().isAfter(
-                LocalDateTime.now()
-        )) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "This invitation has expired."
-            );
-        }
-
-        if (Boolean.TRUE.equals(user.getRegistrationCompleted())) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Registration has already been completed."
-            );
-        }
-
-        if (user.getRole() == null || user.getRole() == Role.APPLICANT) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invalid staff invitation."
-            );
-        }
-
-        if (user.getStatus() != AccountStatus.PENDING) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "This staff invitation is no longer active."
-            );
-        }
-
-        return user;
-    }
-
-    // =====================================================
     // GET ALL STAFF
     // =====================================================
 
@@ -585,75 +674,95 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
         List<Staff> staffList = staffRepository.findAll();
 
-        return staffList.stream().map(staff -> {
+        return staffList.stream()
+                .map(this::toStaffResponse)
+                .toList();
+    }
 
-            User user = staff.getUser();
+    private Map<String, Object> toStaffResponse(Staff staff) {
 
-            Map<String, Object> item = new LinkedHashMap<>();
+        User user = staff.getUser();
 
-            item.put("staffId", staff.getId());
-            item.put("name", staff.getName());
-            item.put("email", staff.getEmail());
-            item.put("phone", staff.getPhone());
-            item.put("department", staff.getDepartment());
+        Map<String, Object> item = new LinkedHashMap<>();
 
-            if (user != null) {
+        item.put("staffId", staff.getId());
+        item.put("name", staff.getName());
+        item.put("email", staff.getEmail());
+        item.put("phone", staff.getPhone());
+        item.put("department", staff.getDepartment());
 
-                item.put("userId", user.getId());
+        if (user == null) {
 
-                item.put(
-                        "role",
-                        user.getRole() != null
-                                ? user.getRole().name()
-                                : null
-                );
-
-                item.put(
-                        "status",
-                        user.getStatus() != null
-                                ? user.getStatus().name()
-                                : null
-                );
-
-                item.put(
-                        "registrationCompleted",
-                        Boolean.TRUE.equals(user.getRegistrationCompleted())
-                );
-
-                item.put(
-                        "invitationPending",
-                        user.getRegistrationTokenHash() != null
-                                && user.getRegistrationTokenExpiry() != null
-                                && user.getRegistrationTokenExpiry().isAfter(
-                                LocalDateTime.now()
-                        )
-                                && !Boolean.TRUE.equals(
-                                user.getRegistrationCompleted()
-                        )
-                );
-
-                item.put(
-                        "registrationCompletedAt",
-                        user.getRegistrationCompletedAt()
-                );
-
-            } else {
-
-                item.put("userId", null);
-                item.put("role", null);
-                item.put("status", null);
-                item.put("registrationCompleted", false);
-                item.put("invitationPending", false);
-                item.put("registrationCompletedAt", null);
-            }
+            item.put("userId", null);
+            item.put("role", null);
+            item.put("status", null);
+            item.put("registrationCompleted", false);
+            item.put("invitationPending", false);
+            item.put("registrationCompletedAt", null);
+            item.put("invitationExpiresAt", null);
 
             return item;
+        }
 
-        }).toList();
+        item.put("userId", user.getId());
+
+        item.put(
+                "role",
+                user.getRole() != null
+                        ? user.getRole().name()
+                        : null
+        );
+
+        item.put(
+                "status",
+                user.getStatus() != null
+                        ? user.getStatus().name()
+                        : null
+        );
+
+        boolean registrationCompleted =
+                Boolean.TRUE.equals(
+                        user.getRegistrationCompleted()
+                );
+
+        boolean invitationPending =
+                user.getRegistrationTokenHash() != null
+                        && !user.getRegistrationTokenHash().isBlank()
+                        && user.getRegistrationTokenExpiry() != null
+                        && user.getRegistrationTokenExpiry().isAfter(
+                        nowNairobi()
+                )
+                        && !registrationCompleted
+                        && user.getStatus() == AccountStatus.PENDING;
+
+        item.put(
+                "registrationCompleted",
+                registrationCompleted
+        );
+
+        item.put(
+                "invitationPending",
+                invitationPending
+        );
+
+        item.put(
+                "registrationCompletedAt",
+                user.getRegistrationCompletedAt()
+        );
+
+        item.put(
+                "invitationExpiresAt",
+                user.getRegistrationTokenExpiry()
+        );
+
+        return item;
     }
 
     // =====================================================
     // REGENERATE STAFF INVITATION
+    //
+    // Only an invited user who has not completed registration
+    // and remains PENDING can receive a replacement invitation.
     // =====================================================
 
     @Override
@@ -664,10 +773,7 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
     ) {
 
         if (userId == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "User ID is required."
-            );
+            throw badRequest("User ID is required.");
         }
 
         User user = userRepository.findById(userId)
@@ -676,44 +782,45 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
                         "Staff user was not found."
                 ));
 
-        if (user.getRole() == null
-                || user.getRole() == Role.APPLICANT) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "This user is not a staff member."
+        if (!isAllowedStaffRole(user.getRole())) {
+            throw badRequest(
+                    "This user is not an eligible staff member."
             );
         }
 
-        if (Boolean.TRUE.equals(user.getRegistrationCompleted())) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+        if (Boolean.TRUE.equals(
+                user.getRegistrationCompleted()
+        )) {
+
+            throw badRequest(
                     "Registration is already completed. No invitation is required."
             );
         }
 
         if (user.getStatus() != AccountStatus.PENDING) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+            throw badRequest(
                     "Only pending staff accounts can receive invitations."
             );
         }
 
-        // Ensure this user has a linked Staff profile.
+        // Ensure the staff business profile exists.
         Staff staff = staffRepository.findByUser_Id(userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Linked staff profile was not found."
                 ));
 
-        // Generate a new token. The previous token becomes invalid.
+        // Generate a new token.
+        // The previous token becomes invalid.
         String rawToken = generateToken();
+
         String tokenHash = hashToken(rawToken);
 
-        LocalDateTime expiry = LocalDateTime.now()
+        LocalDateTime expiry = nowNairobi()
                 .plusHours(INVITATION_VALIDITY_HOURS);
 
         user.setRegistrationTokenHash(tokenHash);
+
         user.setRegistrationTokenExpiry(expiry);
 
         userRepository.save(user);
@@ -723,17 +830,35 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         Map<String, Object> result = new LinkedHashMap<>();
 
         result.put("success", true);
-        result.put("message", "Staff invitation regenerated successfully.");
+
+        result.put(
+                "message",
+                "Staff invitation regenerated successfully."
+        );
+
         result.put("userId", user.getId());
         result.put("staffId", staff.getId());
         result.put("name", user.getName());
         result.put("email", user.getEmail());
-        result.put("role", user.getRole().name());
-        result.put("status", user.getStatus().name());
+
+        result.put(
+                "role",
+                user.getRole().name()
+        );
+
+        result.put(
+                "status",
+                user.getStatus().name()
+        );
+
         result.put("registrationCompleted", false);
         result.put("invitationUrl", invitationUrl);
         result.put("expiresAt", expiry);
         result.put("deliveryStatus", "MANUAL_SHARE");
+
+        // -------------------------------------------------
+        // OPTIONAL EMAIL DELIVERY
+        // -------------------------------------------------
 
         if (sendEmail) {
 
@@ -754,18 +879,17 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
 
                 result.put(
                         "message",
-                        "Invitation regenerated and email accepted by the email provider."
+                        "Invitation regenerated and email accepted by the email provider. Administrator approval is still required after registration."
                 );
 
                 logger.info(
-                        "Regenerated staff invitation email request completed successfully for user ID {} and recipient {}.",
+                        "Regenerated staff invitation email request completed for user ID {} and recipient {}.",
                         user.getId(),
                         user.getEmail()
                 );
 
             } catch (Exception ex) {
 
-                // Never log the invitation URL or raw token.
                 logger.error(
                         "Regenerated staff invitation email operation failed for user ID {} and recipient {}.",
                         user.getId(),
@@ -790,5 +914,92 @@ public class StaffOnboardingServiceImpl implements StaffOnboardingService {
         }
 
         return result;
+    }
+
+    // =====================================================
+    // ALLOWED STAFF ROLES
+    // =====================================================
+
+    private boolean isAllowedStaffRole(Role role) {
+
+        return role == Role.ADMIN
+                || role == Role.DATA_MANAGER
+                || role == Role.TENANT_AGENT;
+    }
+
+    // =====================================================
+    // PASSWORD VALIDATION
+    // =====================================================
+
+    private void validatePassword(String password) {
+
+        if (password == null
+                || password.length() < 8
+                || !password.matches(
+                "^(?=.*[A-Za-z])(?=.*\\d).+$"
+        )) {
+
+            throw badRequest(
+                    "Password must contain at least 8 characters, including letters and numbers."
+            );
+        }
+    }
+
+    // =====================================================
+    // NATIONAL ID NORMALIZATION
+    // =====================================================
+
+    private String normalizeNationalId(String nationalId) {
+
+        String normalized = clean(nationalId)
+                .replaceAll("[^0-9]", "");
+
+        if (!normalized.matches("\\d{8,9}")) {
+            throw badRequest(
+                    "National ID must contain 8 or 9 digits."
+            );
+        }
+
+        return normalized;
+    }
+
+    // =====================================================
+    // INPUT CLEANING
+    // =====================================================
+
+    private String clean(String value) {
+
+        return value == null
+                ? ""
+                : value.trim();
+    }
+
+    // =====================================================
+    // NAIROBI TIME
+    // =====================================================
+
+    private LocalDateTime nowNairobi() {
+
+        return LocalDateTime.now(NAIROBI_ZONE);
+    }
+
+    // =====================================================
+    // HTTP EXCEPTION HELPERS
+    // =====================================================
+
+    private ResponseStatusException badRequest(String message) {
+
+        return new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                message
+        );
+    }
+
+    private ResponseStatusException conflict(String message) {
+
+        return new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                message
+        );
     }
 }
