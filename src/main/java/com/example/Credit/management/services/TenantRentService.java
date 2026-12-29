@@ -42,18 +42,20 @@ public class TenantRentService {
     private final TenantPaymentAllocationRepository allocationRepository;
     private final TenantLeaseRepository leaseRepository;
     private final UserRepository userRepository;
+    private final TenantPaymentEmailNotificationRepository notificationRepository;
 
     public TenantRentService(
             TenantRentChargeRepository chargeRepository,
             TenantRentPaymentRepository paymentRepository,
             TenantPaymentAllocationRepository allocationRepository,
             TenantLeaseRepository leaseRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository, TenantPaymentEmailNotificationRepository notificationRepository) {
         this.chargeRepository = chargeRepository;
         this.paymentRepository = paymentRepository;
         this.allocationRepository = allocationRepository;
         this.leaseRepository = leaseRepository;
         this.userRepository = userRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     /*
@@ -333,15 +335,22 @@ public class TenantRentService {
                 remaining = remaining.subtract(allocated);
             }
 
-            /*
-             * Do not reject a remaining amount.
-             *
-             * The unallocated portion remains credit represented by
-             * the payment amount minus its recorded allocations.
-             * Future rent charges will consume that credit.
-             */
             chargeRepository.flush();
             allocationRepository.flush();
+
+// Queue the receipt in the same transaction as the payment.
+// The scheduled processor will send the email after this
+// transaction commits successfully.
+            TenantPaymentEmailNotification notification =
+                    new TenantPaymentEmailNotification();
+
+            notification.setPayment(payment);
+
+            notification.setStatus(
+                    TenantPaymentEmailNotification.NotificationStatus.PENDING
+            );
+
+            notificationRepository.saveAndFlush(notification);
 
             return toPaymentResponse(payment);
 

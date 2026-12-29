@@ -3,6 +3,7 @@ package com.example.Credit.management.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +36,7 @@ public class SendGridEmailService {
     private String replyToEmail;
 
     public SendGridEmailService(ObjectMapper objectMapper) {
+
         this.objectMapper = objectMapper;
 
         this.httpClient = HttpClient.newBuilder()
@@ -42,35 +44,17 @@ public class SendGridEmailService {
                 .build();
     }
 
-    /*
-     * ============================================================
-     * GENERIC TRANSACTIONAL EMAIL
-     * Used by EmailServiceImpl and other general email workflows.
-     * ============================================================
-     */
+    // ============================================================
+    // GENERIC TRANSACTIONAL EMAIL
+    // ============================================================
+
     public void sendTransactionalEmail(
             String toEmail,
             String subject,
             String body
     ) throws IOException {
 
-        if (toEmail == null || toEmail.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Recipient email address is required."
-            );
-        }
-
-        if (subject == null || subject.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Email subject is required."
-            );
-        }
-
-        if (body == null || body.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Email message is required."
-            );
-        }
+        validateEmailInputs(toEmail, subject, body);
 
         sendEmail(
                 toEmail.trim(),
@@ -79,11 +63,39 @@ public class SendGridEmailService {
         );
     }
 
-    /*
-     * ============================================================
-     * OTP EMAIL
-     * ============================================================
-     */
+    // ============================================================
+    // HTML TRANSACTIONAL EMAIL
+    // Used by premium rent-payment receipts and future
+    // branded notification workflows.
+    // ============================================================
+
+    public void sendHtmlTransactionalEmail(
+            String toEmail,
+            String subject,
+            String plainText,
+            String html
+    ) throws IOException {
+
+        validateEmailInputs(toEmail, subject, plainText);
+
+        if (html == null || html.isBlank()) {
+            throw new IllegalArgumentException(
+                    "HTML email content is required."
+            );
+        }
+
+        sendEmail(
+                toEmail.trim(),
+                subject.trim(),
+                plainText,
+                html
+        );
+    }
+
+    // ============================================================
+    // OTP EMAIL
+    // ============================================================
+
     public void sendOtpEmail(
             String toEmail,
             String otp
@@ -125,11 +137,10 @@ public class SendGridEmailService {
         );
     }
 
-    /*
-     * ============================================================
-     * STAFF INVITATION EMAIL
-     * ============================================================
-     */
+    // ============================================================
+    // STAFF INVITATION EMAIL
+    // ============================================================
+
     public void sendStaffInvitationEmail(
             String toEmail,
             String name,
@@ -184,11 +195,10 @@ public class SendGridEmailService {
         );
     }
 
-    /*
-     * ============================================================
-     * TENANT INVITATION EMAIL
-     * ============================================================
-     */
+    // ============================================================
+    // TENANT INVITATION EMAIL
+    // ============================================================
+
     public void sendTenantInvitationEmail(
             String toEmail,
             String tenantName,
@@ -239,6 +249,7 @@ public class SendGridEmailService {
                         + "CrediCore Property Management";
 
         try {
+
             sendEmail(
                     toEmail.trim(),
                     subject,
@@ -246,6 +257,7 @@ public class SendGridEmailService {
             );
 
         } catch (IOException ex) {
+
             throw new IllegalStateException(
                     "Tenant invitation email could not be sent: "
                             + ex.getMessage(),
@@ -254,11 +266,10 @@ public class SendGridEmailService {
         }
     }
 
-    /*
-     * ============================================================
-     * TENANT MESSAGE EMAIL
-     * ============================================================
-     */
+    // ============================================================
+    // TENANT MESSAGE EMAIL
+    // ============================================================
+
     public void sendTenantMessageEmail(
             String toEmail,
             String tenantName,
@@ -316,16 +327,30 @@ public class SendGridEmailService {
         );
     }
 
-    /*
-     * ============================================================
-     * CENTRAL RESEND EMAIL SENDER
-     * All CrediCore email workflows use this method.
-     * ============================================================
-     */
+    // ============================================================
+    // CENTRAL RESEND EMAIL SENDER
+    // Supports both plain-text and HTML emails.
+    // ============================================================
+
     private void sendEmail(
             String toEmail,
             String subject,
             String text
+    ) throws IOException {
+
+        sendEmail(
+                toEmail,
+                subject,
+                text,
+                null
+        );
+    }
+
+    private void sendEmail(
+            String toEmail,
+            String subject,
+            String text,
+            String html
     ) throws IOException {
 
         if (!isEmailConfigured()) {
@@ -336,12 +361,21 @@ public class SendGridEmailService {
         }
 
         try {
+
             Map<String, Object> payload = new LinkedHashMap<>();
 
             payload.put("from", fromEmail.trim());
             payload.put("to", new String[]{toEmail});
             payload.put("subject", subject);
+
+            // Plain-text content is retained for email clients
+            // that do not support HTML rendering.
             payload.put("text", text);
+
+            // Add HTML only when an HTML email is requested.
+            if (html != null && !html.isBlank()) {
+                payload.put("html", html);
+            }
 
             if (replyToEmail != null && !replyToEmail.isBlank()) {
                 payload.put("reply_to", replyToEmail.trim());
@@ -430,11 +464,39 @@ public class SendGridEmailService {
         }
     }
 
-    /*
-     * ============================================================
-     * RESEND CONFIGURATION CHECK
-     * ============================================================
-     */
+    // ============================================================
+    // COMMON EMAIL VALIDATION
+    // ============================================================
+
+    private void validateEmailInputs(
+            String toEmail,
+            String subject,
+            String body
+    ) {
+
+        if (toEmail == null || toEmail.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Recipient email address is required."
+            );
+        }
+
+        if (subject == null || subject.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Email subject is required."
+            );
+        }
+
+        if (body == null || body.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Email message is required."
+            );
+        }
+    }
+
+    // ============================================================
+    // RESEND CONFIGURATION CHECK
+    // ============================================================
+
     public boolean isEmailConfigured() {
 
         String apiKey =
@@ -451,12 +513,11 @@ public class SendGridEmailService {
                 && !sender.isBlank();
     }
 
-    /*
-     * ============================================================
-     * STARTUP CONFIGURATION DIAGNOSTICS
-     * Never print the API key itself.
-     * ============================================================
-     */
+    // ============================================================
+    // STARTUP CONFIGURATION DIAGNOSTICS
+    // Never print the API key itself.
+    // ============================================================
+
     @PostConstruct
     public void diagnoseResendConfiguration() {
 
@@ -502,12 +563,11 @@ public class SendGridEmailService {
         );
     }
 
-    /*
-     * ============================================================
-     * LEGACY METHOD NAME RETAINED FOR COMPATIBILITY
-     * Checks configuration only; does not send a test email.
-     * ============================================================
-     */
+    // ============================================================
+    // LEGACY METHOD NAME RETAINED FOR COMPATIBILITY
+    // Checks configuration only; does not send a test email.
+    // ============================================================
+
     @Deprecated
     public void testSendGridAuthentication() throws IOException {
 
