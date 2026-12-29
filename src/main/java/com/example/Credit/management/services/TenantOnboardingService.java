@@ -42,7 +42,7 @@ public class TenantOnboardingService {
 
     private final SecureRandom secureRandom = new SecureRandom();
 
-    @Value("${app.frontend.base-url:https://creditbank-frontend.onrender.com}")
+    @Value("${app.frontend.base-url:https://credicore.co.ke}")
     private String frontendBaseUrl;
 
     @Value("${app.frontend.tenant-invitation-path:/tenant-onboarding}")
