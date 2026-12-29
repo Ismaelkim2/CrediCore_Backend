@@ -29,10 +29,6 @@ public class TenantPaymentReceiptEmailService {
         this.emailService = emailService;
     }
 
-    /**
-     * Generates and sends a premium HTML receipt
-     * for a successfully recorded rent payment.
-     */
     public void sendPaymentReceipt(TenantRentPayment payment)
             throws Exception {
 
@@ -44,7 +40,6 @@ public class TenantPaymentReceiptEmailService {
 
         if (payment.getStatus()
                 != TenantRentPayment.PaymentStatus.POSTED) {
-
             throw new IllegalStateException(
                     "A receipt can only be sent for a posted payment."
             );
@@ -52,7 +47,6 @@ public class TenantPaymentReceiptEmailService {
 
         if (payment.getAmount() == null
                 || payment.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
-
             throw new IllegalStateException(
                     "A receipt cannot be generated for an invalid payment amount."
             );
@@ -60,7 +54,6 @@ public class TenantPaymentReceiptEmailService {
 
         if (payment.getLease() == null
                 || payment.getLease().getTenant() == null) {
-
             throw new IllegalStateException(
                     "Tenant information could not be found for this payment."
             );
@@ -76,14 +69,12 @@ public class TenantPaymentReceiptEmailService {
             );
         }
 
-        String tenantName =
-                safeValue(
-                        payment.getLease().getTenant().getFullName(),
-                        "Valued Tenant"
-                );
+        String tenantName = safeValue(
+                payment.getLease().getTenant().getFullName(),
+                "Valued Tenant"
+        );
 
         String propertyName = "Property";
-
         String unitNumber = "Not specified";
 
         if (payment.getLease().getUnit() != null) {
@@ -94,12 +85,8 @@ public class TenantPaymentReceiptEmailService {
             );
 
             if (payment.getLease().getUnit().getProperty() != null) {
-
                 propertyName = safeValue(
-                        payment.getLease()
-                                .getUnit()
-                                .getProperty()
-                                .getName(),
+                        payment.getLease().getUnit().getProperty().getName(),
                         "Property"
                 );
             }
@@ -118,14 +105,9 @@ public class TenantPaymentReceiptEmailService {
                 ? payment.getReceivedAt().format(DATE_FORMAT)
                 : LocalDateTime.now().format(DATE_FORMAT);
 
-        BigDecimal amount = payment.getAmount() != null
-                ? payment.getAmount()
-                : BigDecimal.ZERO;
+        String formattedAmount = formatCurrency(payment.getAmount());
 
-        String formattedAmount = formatCurrency(amount);
-
-        String subject =
-                "Rent Payment Receipt - " + paymentReference;
+        String subject = "Rent Payment Receipt - " + paymentReference;
 
         String html = buildReceiptHtml(
                 tenantName,
@@ -165,84 +147,40 @@ public class TenantPaymentReceiptEmailService {
             String formattedAmount
     ) {
 
-        return """
+        String html = """
                 <!DOCTYPE html>
                 <html lang="en">
                 <head>
                     <meta charset="UTF-8">
-                    <meta name="viewport"
-                          content="width=device-width, initial-scale=1.0">
+                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
                     <title>Rent Payment Receipt</title>
                 </head>
 
-                <body style="
-                    margin:0;
-                    padding:30px 12px;
-                    background-color:#f3f6fb;
-                    font-family:Arial,Helvetica,sans-serif;
-                    color:#172b4d;
-                ">
+                <body style="margin:0;padding:30px 12px;background-color:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172b4d;">
 
-                <table role="presentation"
-                       width="100%"
-                       cellspacing="0"
-                       cellpadding="0"
-                       border="0">
-
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                     <tr>
                         <td align="center">
 
-                            <table role="presentation"
-                                   width="100%"
-                                   cellspacing="0"
-                                   cellpadding="0"
-                                   border="0"
-                                   style="
-                                       max-width:620px;
-                                       background:#ffffff;
-                                       border:1px solid #e4eaf2;
-                                       border-radius:12px;
-                                       overflow:hidden;
-                                   ">
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                   style="max-width:620px;background:#ffffff;border:1px solid #e4eaf2;border-radius:12px;overflow:hidden;">
 
                                 <tr>
-                                    <td style="
-                                        background:#123c70;
-                                        padding:30px 32px;
-                                        color:#ffffff;
-                                    ">
+                                    <td style="background:#123c70;padding:30px 32px;color:#ffffff;">
 
-                                        <div style="
-                                            font-size:23px;
-                                            font-weight:700;
-                                            letter-spacing:0.4px;
-                                        ">
+                                        <div style="font-size:23px;font-weight:700;letter-spacing:0.4px;">
                                             CrediCore
                                         </div>
 
-                                        <div style="
-                                            margin-top:5px;
-                                            font-size:12px;
-                                            color:#d9e7ff;
-                                            letter-spacing:1px;
-                                            text-transform:uppercase;
-                                        ">
+                                        <div style="margin-top:5px;font-size:12px;color:#d9e7ff;letter-spacing:1px;text-transform:uppercase;">
                                             PropertyHub
                                         </div>
 
-                                        <div style="
-                                            margin-top:25px;
-                                            font-size:22px;
-                                            font-weight:700;
-                                        ">
+                                        <div style="margin-top:25px;font-size:22px;font-weight:700;">
                                             Rent Payment Receipt
                                         </div>
 
-                                        <div style="
-                                            margin-top:7px;
-                                            font-size:13px;
-                                            color:#e0eaff;
-                                        ">
+                                        <div style="margin-top:7px;font-size:13px;color:#e0eaff;">
                                             Official confirmation of your payment
                                         </div>
 
@@ -252,25 +190,13 @@ public class TenantPaymentReceiptEmailService {
                                 <tr>
                                     <td style="padding:30px 32px 20px;">
 
-                                        <p style="
-                                            margin:0 0 10px;
-                                            font-size:15px;
-                                            line-height:1.6;
-                                        ">
-                                            Hello <strong>%s</strong>,
+                                        <p style="margin:0 0 10px;font-size:15px;line-height:1.6;">
+                                            Hello <strong>{{TENANT}}</strong>,
                                         </p>
 
-                                        <p style="
-                                            margin:0;
-                                            color:#64748b;
-                                            font-size:14px;
-                                            line-height:1.7;
-                                        ">
-                                            We are pleased to confirm that
-                                            your rent payment has been
-                                            successfully recorded.
-                                            Please keep this receipt
-                                            for your records.
+                                        <p style="margin:0;color:#64748b;font-size:14px;line-height:1.7;">
+                                            We are pleased to confirm that your rent payment has been successfully recorded.
+                                            Please keep this receipt for your records.
                                         </p>
 
                                     </td>
@@ -279,47 +205,21 @@ public class TenantPaymentReceiptEmailService {
                                 <tr>
                                     <td style="padding:5px 32px 25px;">
 
-                                        <table role="presentation"
-                                               width="100%%"
-                                               cellspacing="0"
-                                               cellpadding="0"
-                                               border="0"
-                                               style="
-                                                   background:#f3f7fd;
-                                                   border:1px solid #dce7f5;
-                                                   border-radius:9px;
-                                               ">
+                                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                               style="background:#f3f7fd;border:1px solid #dce7f5;border-radius:9px;">
 
                                             <tr>
-                                                <td style="
-                                                    padding:22px;
-                                                    text-align:center;
-                                                ">
+                                                <td style="padding:22px;text-align:center;">
 
-                                                    <div style="
-                                                        font-size:12px;
-                                                        color:#64748b;
-                                                        text-transform:uppercase;
-                                                        letter-spacing:1px;
-                                                    ">
+                                                    <div style="font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">
                                                         Amount Received
                                                     </div>
 
-                                                    <div style="
-                                                        margin-top:9px;
-                                                        font-size:32px;
-                                                        font-weight:700;
-                                                        color:#123c70;
-                                                    ">
-                                                        %s
+                                                    <div style="margin-top:9px;font-size:32px;font-weight:700;color:#123c70;">
+                                                        {{AMOUNT}}
                                                     </div>
 
-                                                    <div style="
-                                                        margin-top:9px;
-                                                        font-size:12px;
-                                                        color:#16804a;
-                                                        font-weight:700;
-                                                    ">
+                                                    <div style="margin-top:9px;font-size:12px;color:#16804a;font-weight:700;">
                                                         PAYMENT SUCCESSFUL
                                                     </div>
 
@@ -334,116 +234,55 @@ public class TenantPaymentReceiptEmailService {
                                 <tr>
                                     <td style="padding:0 32px 28px;">
 
-                                        <div style="
-                                            font-size:15px;
-                                            font-weight:700;
-                                            color:#172b4d;
-                                            margin-bottom:15px;
-                                        ">
+                                        <div style="font-size:15px;font-weight:700;color:#172b4d;margin-bottom:15px;">
                                             Payment Details
                                         </div>
 
-                                        <table role="presentation"
-                                               width="100%%"
-                                               cellspacing="0"
-                                               cellpadding="0"
-                                               border="0"
-                                               style="
-                                                   border-collapse:collapse;
-                                                   font-size:13px;
-                                               ">
+                                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                               style="border-collapse:collapse;font-size:13px;">
 
                                             <tr>
-                                                <td style="
-                                                    padding:12px 0;
-                                                    color:#64748b;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
+                                                <td style="padding:12px 0;color:#64748b;border-bottom:1px solid #edf1f6;">
                                                     Payment Reference
                                                 </td>
-
-                                                <td style="
-                                                    padding:12px 0;
-                                                    text-align:right;
-                                                    font-weight:700;
-                                                    color:#172b4d;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
-                                                    %s
+                                                <td style="padding:12px 0;text-align:right;font-weight:700;color:#172b4d;border-bottom:1px solid #edf1f6;">
+                                                    {{REFERENCE}}
                                                 </td>
                                             </tr>
 
                                             <tr>
-                                                <td style="
-                                                    padding:12px 0;
-                                                    color:#64748b;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
+                                                <td style="padding:12px 0;color:#64748b;border-bottom:1px solid #edf1f6;">
                                                     Payment Method
                                                 </td>
-
-                                                <td style="
-                                                    padding:12px 0;
-                                                    text-align:right;
-                                                    font-weight:600;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
-                                                    %s
+                                                <td style="padding:12px 0;text-align:right;font-weight:600;border-bottom:1px solid #edf1f6;">
+                                                    {{METHOD}}
                                                 </td>
                                             </tr>
 
                                             <tr>
-                                                <td style="
-                                                    padding:12px 0;
-                                                    color:#64748b;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
+                                                <td style="padding:12px 0;color:#64748b;border-bottom:1px solid #edf1f6;">
                                                     Date Received
                                                 </td>
-
-                                                <td style="
-                                                    padding:12px 0;
-                                                    text-align:right;
-                                                    font-weight:600;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
-                                                    %s
+                                                <td style="padding:12px 0;text-align:right;font-weight:600;border-bottom:1px solid #edf1f6;">
+                                                    {{DATE}}
                                                 </td>
                                             </tr>
 
                                             <tr>
-                                                <td style="
-                                                    padding:12px 0;
-                                                    color:#64748b;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
+                                                <td style="padding:12px 0;color:#64748b;border-bottom:1px solid #edf1f6;">
                                                     Property
                                                 </td>
-
-                                                <td style="
-                                                    padding:12px 0;
-                                                    text-align:right;
-                                                    font-weight:600;
-                                                    border-bottom:1px solid #edf1f6;
-                                                ">
-                                                    %s
+                                                <td style="padding:12px 0;text-align:right;font-weight:600;border-bottom:1px solid #edf1f6;">
+                                                    {{PROPERTY}}
                                                 </td>
                                             </tr>
 
                                             <tr>
-                                                <td style="
-                                                    padding:12px 0;
-                                                    color:#64748b;
-                                                ">
+                                                <td style="padding:12px 0;color:#64748b;">
                                                     Unit
                                                 </td>
-
-                                                <td style="
-                                                    padding:12px 0;
-                                                    text-align:right;
-                                                    font-weight:600;
-                                                ">
-                                                    %s
+                                                <td style="padding:12px 0;text-align:right;font-weight:600;">
+                                                    {{UNIT}}
                                                 </td>
                                             </tr>
 
@@ -453,40 +292,18 @@ public class TenantPaymentReceiptEmailService {
                                 </tr>
 
                                 <tr>
-                                    <td style="
-                                        padding:20px 32px;
-                                        background:#f8fafc;
-                                        border-top:1px solid #e8edf4;
-                                    ">
+                                    <td style="padding:20px 32px;background:#f8fafc;border-top:1px solid #e8edf4;">
 
-                                        <p style="
-                                            margin:0;
-                                            color:#64748b;
-                                            font-size:12px;
-                                            line-height:1.7;
-                                        ">
-                                            This is an automatically generated
-                                            payment receipt from CrediCore
-                                            PropertyHub. If you believe this
-                                            payment information is incorrect,
-                                            please contact your property
-                                            manager.
+                                        <p style="margin:0;color:#64748b;font-size:12px;line-height:1.7;">
+                                            This is an automatically generated payment receipt from CrediCore PropertyHub.
+                                            If you believe this payment information is incorrect, please contact your property manager.
                                         </p>
 
-                                        <p style="
-                                            margin:15px 0 0;
-                                            color:#123c70;
-                                            font-size:12px;
-                                            font-weight:700;
-                                        ">
+                                        <p style="margin:15px 0 0;color:#123c70;font-size:12px;font-weight:700;">
                                             CrediCore Technologies
                                         </p>
 
-                                        <p style="
-                                            margin:5px 0 0;
-                                            color:#94a3b8;
-                                            font-size:11px;
-                                        ">
+                                        <p style="margin:5px 0 0;color:#94a3b8;font-size:11px;">
                                             Intelligent Property Management
                                         </p>
 
@@ -497,20 +314,20 @@ public class TenantPaymentReceiptEmailService {
 
                         </td>
                     </tr>
-
                 </table>
 
                 </body>
                 </html>
-                """.formatted(
-                escapeHtml(tenantName),
-                escapeHtml(formattedAmount),
-                escapeHtml(paymentReference),
-                escapeHtml(paymentMethod),
-                escapeHtml(paymentDate),
-                escapeHtml(propertyName),
-                escapeHtml(unitNumber)
-        );
+                """;
+
+        return html
+                .replace("{{TENANT}}", escapeHtml(tenantName))
+                .replace("{{AMOUNT}}", escapeHtml(formattedAmount))
+                .replace("{{REFERENCE}}", escapeHtml(paymentReference))
+                .replace("{{METHOD}}", escapeHtml(paymentMethod))
+                .replace("{{DATE}}", escapeHtml(paymentDate))
+                .replace("{{PROPERTY}}", escapeHtml(propertyName))
+                .replace("{{UNIT}}", escapeHtml(unitNumber));
     }
 
     private String buildPlainTextReceipt(
