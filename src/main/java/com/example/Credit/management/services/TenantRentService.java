@@ -1,5 +1,6 @@
 package com.example.Credit.management.services;
 
+import com.example.Credit.management.DTO.TenantPaymentReceiptHistoryResponse;
 import com.example.Credit.management.DTO.TenantRentChargeResponse;
 import com.example.Credit.management.DTO.TenantRentPaymentRequest;
 import com.example.Credit.management.DTO.TenantRentPaymentResponse;
@@ -19,6 +20,11 @@ import java.time.YearMonth;
 import java.util.List;
 import java.util.Locale;
 import java.time.ZoneId;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 @Service
 @Transactional
@@ -700,4 +706,106 @@ public class TenantRentService {
     private ResponseStatusException notFound(String message) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
+
+
+    @Transactional(readOnly = true)
+    public Page<TenantPaymentReceiptHistoryResponse> getReceiptHistory(
+            String email,
+            TenantPaymentEmailNotification.NotificationStatus status,
+            Long tenantId,
+            String paymentReference,
+            LocalDate from,
+            LocalDate to,
+            int page,
+            int size) {
+
+        User owner = getOwner(email);
+
+        if (page < 0) {
+            throw badRequest("Page number cannot be negative.");
+        }
+
+        if (size < 1 || size > 100) {
+            throw badRequest("Page size must be between 1 and 100.");
+        }
+
+        if (from != null && to != null && from.isAfter(to)) {
+            throw badRequest("Start date cannot be after end date.");
+        }
+
+        if (from != null && to != null && from.plusYears(5).isBefore(to)) {
+            throw badRequest("Receipt history period cannot exceed five years.");
+        }
+
+        String reference = clean(paymentReference);
+
+        LocalDateTime fromDate = from == null
+                ? null
+                : from.atStartOfDay();
+
+        // Exclusive upper bound includes the entire selected end date.
+        LocalDateTime toDate = to == null
+                ? null
+                : to.plusDays(1).atStartOfDay();
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+
+        return notificationRepository.findReceiptHistory(
+                owner.getId(),
+                status,
+                tenantId,
+                reference,
+                fromDate,
+                toDate,
+                pageable
+        ).map(notification -> {
+
+            TenantRentPayment payment = notification.getPayment();
+            TenantLease lease = payment.getLease();
+
+            String tenantName = lease.getTenant() == null
+                    ? null
+                    : lease.getTenant().getFullName();
+
+            String recipientEmail = lease.getTenant() == null
+                    ? null
+                    : lease.getTenant().getEmail();
+
+            String propertyName = null;
+            String unitNumber = null;
+
+            if (lease.getUnit() != null) {
+                unitNumber = lease.getUnit().getUnitNumber();
+
+                if (lease.getUnit().getProperty() != null) {
+                    propertyName = lease.getUnit().getProperty().getName();
+                }
+            }
+
+            return new TenantPaymentReceiptHistoryResponse(
+                    notification.getId(),
+                    payment.getId(),
+                    payment.getPaymentReference(),
+                    tenantName,
+                    recipientEmail,
+                    propertyName,
+                    unitNumber,
+                    payment.getAmount(),
+                    payment.getPaymentMethod(),
+                    payment.getStatus(),
+                    notification.getStatus(),
+                    notification.getAttemptCount(),
+                    notification.getCreatedAt(),
+                    notification.getLastAttemptAt(),
+                    notification.getSentAt(),
+                    notification.getNextAttemptAt(),
+                    notification.getLastError()
+            );
+        });
+    }
+
 }

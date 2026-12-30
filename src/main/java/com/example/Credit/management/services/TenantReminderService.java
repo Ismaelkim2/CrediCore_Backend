@@ -629,9 +629,6 @@ public class TenantReminderService {
         return toResponse(saved);
     }
 
-    // =========================================================
-    // RETRY FAILED REMINDER
-    // =========================================================
 
     @Transactional
     public TenantReminderResponse requestRetry(
@@ -658,21 +655,25 @@ public class TenantReminderService {
             );
         }
 
+        // Start a fresh delivery cycle.
         reminder.setStatus(TenantReminder.ReminderStatus.PENDING);
+        reminder.setAttemptCount(0);
+        reminder.setLastAttemptAt(null);
         reminder.setNextAttemptAt(null);
         reminder.setLastError(null);
 
-        TenantReminder saved = reminders.save(reminder);
+        TenantReminder saved = reminders.saveAndFlush(reminder);
 
         audit(
                 saved,
                 "RETRY_REQUESTED",
                 currentUser.getEmail(),
-                "Reminder queued for retry."
+                "Manual retry requested. A new five-attempt delivery cycle has been started."
         );
 
         return toResponse(saved);
     }
+
 
     // =========================================================
     // CALENDAR EVENTS

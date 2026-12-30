@@ -2,8 +2,10 @@
 package com.example.Credit.management.services;
 
 import com.example.Credit.management.Model.TenantReminder;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -29,10 +31,12 @@ public class RentReminderScheduler {
     }
 
     /**
-     * Runs every day at 08:00 using the application's configured timezone.
-     * Disabled by default until an automation actor is configured.
+     * Generates automatic rent reminders every day at 08:00 Nairobi time.
      */
-    @Scheduled(cron = "${tenant.reminders.automation.cron:0 0 8 * * *}")
+    @Scheduled(
+            cron = "${tenant.reminders.automation.cron:0 0 8 * * *}",
+            zone = "Africa/Nairobi"
+    )
     public void generateDailyRentReminders() {
 
         if (!automationEnabled) {
@@ -47,30 +51,67 @@ public class RentReminderScheduler {
             return;
         }
 
-        generate("DUE_SOON", 7);
-        generate("DUE_TODAY", 7);
-        generate("OVERDUE", 7);
+        log.info("Starting automatic rent reminder generation.");
+
+        generateCategory("DUE_SOON", 7);
+        generateCategory("DUE_TODAY", 7);
+        generateCategory("OVERDUE", 7);
+
+        log.info("Automatic rent reminder generation completed.");
     }
 
-    private void generate(String category, int daysAhead) {
+    /**
+     * Generates both in-app and email reminders for eligible rent charges.
+     */
+    private void generateCategory(
+            String category,
+            int daysAhead
+    ) {
+
+        generate(
+                category,
+                daysAhead,
+                TenantReminder.ReminderChannel.IN_APP
+        );
+
+        generate(
+                category,
+                daysAhead,
+                TenantReminder.ReminderChannel.EMAIL
+        );
+    }
+
+    /**
+     * Generates reminders for one explicitly selected channel.
+     */
+    private void generate(
+            String category,
+            int daysAhead,
+            TenantReminder.ReminderChannel channel
+    ) {
+
         try {
+
             int created = automaticReminderService.generate(
-                    automationActor,
+                    automationActor.trim(),
                     category,
                     daysAhead,
-                    TenantReminder.ReminderChannel.IN_APP
+                    channel
             );
 
             log.info(
-                    "Rent reminder generation completed. category={}, created={}",
+                    "Automatic rent reminders generated. category={}, channel={}, created={}",
                     category,
+                    channel,
                     created
             );
 
         } catch (Exception exception) {
+
             log.error(
-                    "Rent reminder generation failed for category={}",
+                    "Automatic rent reminder generation failed. category={}, channel={}",
                     category,
+                    channel,
                     exception
             );
         }

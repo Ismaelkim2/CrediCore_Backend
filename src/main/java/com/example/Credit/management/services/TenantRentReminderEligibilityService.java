@@ -125,7 +125,9 @@ public class TenantRentReminderEligibilityService {
             );
         }
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(
+                java.time.ZoneId.of("Africa/Nairobi")
+        );
         LocalDate dueSoonLimit = today.plusDays(daysAhead);
 
         /*

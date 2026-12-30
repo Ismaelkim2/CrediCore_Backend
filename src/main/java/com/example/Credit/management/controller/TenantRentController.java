@@ -1,6 +1,7 @@
 package com.example.Credit.management.controller;
 
 import com.example.Credit.management.DTO.*;
+import com.example.Credit.management.Model.TenantPaymentEmailNotification;
 import com.example.Credit.management.services.TenantAccountService;
 import com.example.Credit.management.services.TenantRentService;
 
@@ -17,6 +18,8 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+
+import org.springframework.data.domain.Page;
 
 @RestController
 @RequestMapping("/api/tenant/rent")
@@ -120,4 +123,43 @@ public class TenantRentController {
                 leaseId, from, to, principal.getName()
         );
     }
+
+
+    @GetMapping("/receipt-history")
+    public Page<TenantPaymentReceiptHistoryResponse> getReceiptHistory(
+            @RequestParam(required = false)
+            TenantPaymentEmailNotification.NotificationStatus status,
+
+            @RequestParam(required = false)
+            Long tenantId,
+
+            @RequestParam(required = false)
+            String paymentReference,
+
+            @RequestParam(required = false)
+            LocalDate from,
+
+            @RequestParam(required = false)
+            LocalDate to,
+
+            @RequestParam(defaultValue = "0")
+            int page,
+
+            @RequestParam(defaultValue = "10")
+            int size,
+
+            Principal principal) {
+
+        return rentService.getReceiptHistory(
+                principal.getName(),
+                status,
+                tenantId,
+                paymentReference,
+                from,
+                to,
+                page,
+                size
+        );
+    }
+
 }
