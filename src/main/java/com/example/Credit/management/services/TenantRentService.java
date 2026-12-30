@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Locale;
+import java.time.ZoneId;
 
 @Service
 @Transactional
@@ -294,7 +295,9 @@ public class TenantRentService {
         payment.setAmount(request.amount());
         payment.setPaymentMethod(request.paymentMethod());
         payment.setStatus(TenantRentPayment.PaymentStatus.POSTED);
-        payment.setReceivedAt(LocalDateTime.now());
+        payment.setReceivedAt(
+                LocalDateTime.now(ZoneId.of("Africa/Nairobi"))
+        );
         payment.setNotes(clean(request.notes()));
 
         try {
