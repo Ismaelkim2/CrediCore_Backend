@@ -742,12 +742,11 @@ public class TenantRentService {
                 : paymentReference.trim();
 
         LocalDateTime fromDate = from == null
-                ? null
+                ? LocalDateTime.of(1, 1, 1, 0, 0)
                 : from.atStartOfDay();
 
-        // Exclusive upper bound includes the entire selected end date.
         LocalDateTime toDate = to == null
-                ? null
+                ? LocalDateTime.of(9999, 12, 31, 0, 0)
                 : to.plusDays(1).atStartOfDay();
 
         Pageable pageable = PageRequest.of(

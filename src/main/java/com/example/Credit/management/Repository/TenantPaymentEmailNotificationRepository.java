@@ -72,8 +72,8 @@ public interface TenantPaymentEmailNotificationRepository
                 OR LOWER(p.paymentReference)
                    LIKE LOWER(CONCAT('%', :paymentReference, '%'))
               )
-          AND (:fromDate IS NULL OR n.createdAt >= :fromDate)
-          AND (:toDate IS NULL OR n.createdAt < :toDate)
+          AND n.createdAt >= :fromDate
+                      AND n.createdAt < :toDate
         ORDER BY n.createdAt DESC
         """,
             countQuery = """
@@ -90,8 +90,8 @@ public interface TenantPaymentEmailNotificationRepository
                 OR LOWER(p.paymentReference)
                    LIKE LOWER(CONCAT('%', :paymentReference, '%'))
               )
-          AND (:fromDate IS NULL OR n.createdAt >= :fromDate)
-          AND (:toDate IS NULL OR n.createdAt < :toDate)
+                    AND n.createdAt >= :fromDate
+                    AND n.createdAt < :toDate
         """
     )
     Page<TenantPaymentEmailNotification> findReceiptHistory(
