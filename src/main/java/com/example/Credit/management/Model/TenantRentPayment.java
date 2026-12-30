@@ -8,6 +8,8 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import java.time.ZoneId;
+
 @Entity
 @Table(
         name = "tenant_rent_payments",
@@ -69,10 +71,14 @@ public class TenantRentPayment {
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(
+                ZoneId.of("Africa/Nairobi")
+        );
+
+        createdAt = now;
 
         if (receivedAt == null) {
-            receivedAt = LocalDateTime.now();
+            receivedAt = now;
         }
     }
 
