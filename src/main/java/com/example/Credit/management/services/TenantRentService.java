@@ -737,7 +737,9 @@ public class TenantRentService {
             throw badRequest("Receipt history period cannot exceed five years.");
         }
 
-        String reference = clean(paymentReference);
+        String reference = paymentReference == null
+                ? ""
+                : paymentReference.trim();
 
         LocalDateTime fromDate = from == null
                 ? null
