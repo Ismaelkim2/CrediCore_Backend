@@ -119,12 +119,18 @@ public class TenantReminderDeliveryReportService {
         validateFilters(tenantId, fromDate, toDate);
 
         /*
-         * Administrators can view reports across all creators.
-         * Tenant agents can only view reminders they created.
+         * Administrators can view all delivery reports.
+         *
+         * Tenant agents can only view reminders belonging
+         * to residents whose owner is their authenticated
+         * user account.
+         *
+         * This includes automatically generated reminders,
+         * regardless of the scheduler's createdBy email.
          */
-        String createdBy = isAdmin(currentUser)
+        Long ownerId = isAdmin(currentUser)
                 ? null
-                : currentUser.getEmail();
+                : currentUser.getId();
 
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
@@ -138,14 +144,9 @@ public class TenantReminderDeliveryReportService {
                 )
         );
 
-        /*
-         * Dynamic Criteria query:
-         * Null filters are excluded instead of being passed
-         * into nullable JPQL expressions.
-         */
         Page<TenantReminder> reminders =
                 reminderRepository.searchDeliveryReportsDynamic(
-                        createdBy,
+                        ownerId,
                         status,
                         channel,
                         type,
@@ -222,16 +223,16 @@ public class TenantReminderDeliveryReportService {
         validateFilters(tenantId, fromDate, toDate);
 
         /*
-         * Apply the same creator restrictions to every
-         * dashboard count.
+         * Use exactly the same ownership scope as the
+         * paginated report.
          */
-        String createdBy = isAdmin(currentUser)
+        Long ownerId = isAdmin(currentUser)
                 ? null
-                : currentUser.getEmail();
+                : currentUser.getId();
 
         long total =
                 reminderRepository.countDeliveryReportsDynamic(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId
@@ -241,7 +242,7 @@ public class TenantReminderDeliveryReportService {
                 total,
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -249,7 +250,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -257,7 +258,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -265,7 +266,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -273,7 +274,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -281,7 +282,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -289,7 +290,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -297,7 +298,7 @@ public class TenantReminderDeliveryReportService {
                 ),
 
                 count(
-                        createdBy,
+                        ownerId,
                         fromDate,
                         toDate,
                         tenantId,
@@ -311,7 +312,7 @@ public class TenantReminderDeliveryReportService {
     // =====================================================
 
     private long count(
-            String createdBy,
+            Long ownerId,
             LocalDateTime fromDate,
             LocalDateTime toDate,
             Long tenantId,
@@ -319,7 +320,7 @@ public class TenantReminderDeliveryReportService {
     ) {
 
         return reminderRepository.countDeliveryReportsByStatusDynamic(
-                createdBy,
+                ownerId,
                 fromDate,
                 toDate,
                 tenantId,

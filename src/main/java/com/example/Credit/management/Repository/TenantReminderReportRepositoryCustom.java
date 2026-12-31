@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 public interface TenantReminderReportRepositoryCustom {
 
     Page<TenantReminder> searchDeliveryReportsDynamic(
-            String createdBy,
+            Long ownerId,
             TenantReminder.ReminderStatus status,
             TenantReminder.ReminderChannel channel,
             TenantReminder.ReminderType type,
@@ -20,14 +20,14 @@ public interface TenantReminderReportRepositoryCustom {
     );
 
     long countDeliveryReportsDynamic(
-            String createdBy,
+            Long ownerId,
             LocalDateTime fromDate,
             LocalDateTime toDate,
             Long tenantId
     );
 
     long countDeliveryReportsByStatusDynamic(
-            String createdBy,
+            Long ownerId,
             LocalDateTime fromDate,
             LocalDateTime toDate,
             Long tenantId,
