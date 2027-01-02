@@ -1,9 +1,6 @@
 package com.example.Credit.management.controller;
 
-import com.example.Credit.management.DTO.TenantPortfolioImportResponse;
-import com.example.Credit.management.DTO.TenantPortfolioImportMappingRequest;
-import com.example.Credit.management.DTO.TenantPortfolioImportRowDecisionRequest;
-import com.example.Credit.management.DTO.TenantPortfolioImportRowResponse;
+import com.example.Credit.management.DTO.*;
 import com.example.Credit.management.services.TenantPortfolioImportService;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -43,6 +40,22 @@ public class TenantPortfolioImportController {
     public TenantPortfolioImportRowResponse updateRowDecision(Authentication authentication, @PathVariable Long id, @PathVariable Long rowId, @jakarta.validation.Valid @RequestBody TenantPortfolioImportRowDecisionRequest request) {
         return importService.updateRowDecision(authentication.getName(), id, rowId, request);
     }
+
+    @PutMapping("/{id}/rows/{rowId}/data")
+    public TenantPortfolioImportRowResponse updateRowData(
+            Authentication authentication,
+            @PathVariable Long id,
+            @PathVariable Long rowId,
+            @jakarta.validation.Valid @RequestBody TenantPortfolioImportRowDataRequest request) {
+
+        return importService.updateRowData(
+                authentication.getName(),
+                id,
+                rowId,
+                request
+        );
+    }
+
     @PostMapping("/{id}/approve")
     public TenantPortfolioImportResponse approve(Authentication authentication, @PathVariable Long id) {
         return importService.approve(authentication.getName(), id);
@@ -52,4 +65,7 @@ public class TenantPortfolioImportController {
     public TenantPortfolioImportResponse upload(Authentication authentication, @RequestPart("file") MultipartFile file) {
         return importService.upload(authentication.getName(), file);
     }
+
+
+
 }

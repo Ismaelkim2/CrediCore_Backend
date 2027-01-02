@@ -96,70 +96,516 @@ public class TenantPortfolioImportService {
         return rowRepository.findByPortfolioImport_IdOrderByRowNumberAsc(session.getId()).stream().map(row -> new com.example.Credit.management.DTO.TenantPortfolioImportRowResponse(row.getId(), row.getRowNumber(), row.getRawDataJson(), row.getNormalizedDataJson(), row.getStatus(), row.getRowDecision(), row.getIssuesJson(), row.getMatchedPropertyId(), row.getMatchedUnitId(), row.getMatchedResidentId(), row.getMatchedLeaseId(), row.getCreatedPropertyId(), row.getCreatedUnitId(), row.getCreatedResidentId(), row.getCreatedLeaseId())).toList();
     }
 
+
     @Transactional
-    public com.example.Credit.management.DTO.TenantPortfolioImportRowResponse updateRowDecision(String email, Long importId, Long rowId, com.example.Credit.management.DTO.TenantPortfolioImportRowDecisionRequest request) {
-        User owner = userRepository.findByEmail(email).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated user was not found."));
-        TenantPortfolioImport session = importRepository.findByIdAndOwner_IdForUpdate(importId, owner.getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Portfolio import was not found."));
-        if (session.getStatus() != TenantPortfolioImport.ImportStatus.UPLOADED && session.getStatus() != TenantPortfolioImport.ImportStatus.READY_FOR_REVIEW) throw new ResponseStatusException(HttpStatus.CONFLICT, "This import status does not allow row decisions.");
-        TenantPortfolioImportRow row = rowRepository.findByPortfolioImport_IdOrderByRowNumberAsc(session.getId()).stream().filter(r -> r.getId().equals(rowId)).findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Import row was not found."));
+    public com.example.Credit.management.DTO.TenantPortfolioImportRowResponse updateRowDecision(
+            String email,
+            Long importId,
+            Long rowId,
+            com.example.Credit.management.DTO.TenantPortfolioImportRowDecisionRequest request) {
+
+        if (request == null || request.decision() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A row decision is required.");
+        }
+
+        User owner = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                        "Authenticated user was not found."));
+
+        TenantPortfolioImport session = importRepository
+                .findByIdAndOwner_IdForUpdate(importId, owner.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Portfolio import was not found."));
+
+        if (session.getStatus() != TenantPortfolioImport.ImportStatus.UPLOADED
+                && session.getStatus() != TenantPortfolioImport.ImportStatus.READY_FOR_REVIEW) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This import status does not allow row decisions.");
+        }
+
+        TenantPortfolioImportRow row = rowRepository
+                .findByPortfolioImport_IdOrderByRowNumberAsc(session.getId())
+                .stream()
+                .filter(r -> r.getId().equals(rowId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Import row was not found."));
+
+        if (row.getStatus() == TenantPortfolioImportRow.RowStatus.COMMITTED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A committed row cannot be changed.");
+        }
+
         TenantPortfolioImportRow.RowDecision decision = request.decision();
-        List<String> validationIssues = new ArrayList<>();
+
         List<String> blockingIssues = new ArrayList<>();
+        List<String> validationIssues = new ArrayList<>();
+
         try {
-            Map<String,String> mapping = objectMapper.readValue(session.getMappingJson(), new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String,String>>() {});
-            Map<String,String> raw = objectMapper.readValue(row.getRawDataJson(), new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String,String>>() {});
-            row.setMatchedPropertyId(null); row.setMatchedUnitId(null); row.setMatchedResidentId(null); row.setMatchedLeaseId(null);
-            blockingIssues = initialIssues(raw, mapping);
+            Map<String, String> mapping = objectMapper.readValue(
+                    session.getMappingJson(),
+                    new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+
+            /*
+             * Always prefer saved normalized data.
+             * This preserves manually edited values.
+             */
+            Map<String, String> rowData;
+
+            if (row.getNormalizedDataJson() != null
+                    && !row.getNormalizedDataJson().isBlank()) {
+
+                rowData = objectMapper.readValue(
+                        row.getNormalizedDataJson(),
+                        new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+
+            } else {
+
+                Map<String, String> raw = objectMapper.readValue(
+                        row.getRawDataJson(),
+                        new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+
+                rowData = normalizeRecord(raw, mapping);
+            }
+
+            // Ensure all supported fields exist.
+            for (String field : portfolioImportFields()) {
+                rowData.putIfAbsent(field, "");
+            }
+
+            // Reset previous match references before re-evaluating this row.
+            row.setMatchedPropertyId(null);
+            row.setMatchedUnitId(null);
+            row.setMatchedResidentId(null);
+            row.setMatchedLeaseId(null);
+
+            blockingIssues = validateNormalizedData(rowData, mapping.keySet());
+
+            /*
+             * MERGE can satisfy missing association fields through
+             * explicitly selected existing records.
+             */
             if (decision == TenantPortfolioImportRow.RowDecision.MERGE) {
-                if (request.matchedPropertyId() != null) blockingIssues.removeIf(i -> i.equals("Provide a property name or property code.") || i.equals("Map a property name or property code to associate units with a property."));
-                if (request.matchedUnitId() != null) blockingIssues.removeIf(i -> i.equals("Unit number is missing.") || i.equals("Map a unit number to associate lease records."));
-                if (request.matchedResidentId() != null) blockingIssues.removeIf(i -> i.equals("Resident name is missing.") || i.equals("Map a resident name or identification number to associate lease records."));
+
+                if (request.matchedPropertyId() != null
+                        || request.matchedUnitId() != null) {
+
+                    blockingIssues.removeIf(issue ->
+                            issue.equals("Provide a property name or property code.")
+                                    || issue.equals("Map a property name or property code to associate units with a property.")
+                                    || issue.equals("Provide or map a property name or property code to associate units with a property."));
+                }
+
+                if (request.matchedUnitId() != null) {
+
+                    blockingIssues.removeIf(issue ->
+                            issue.equals("Unit number is missing.")
+                                    || issue.equals("Map a unit number to associate lease records.")
+                                    || issue.equals("Provide or map a unit number to associate lease records."));
+                }
+
+                if (request.matchedResidentId() != null) {
+
+                    blockingIssues.removeIf(issue ->
+                            issue.equals("Resident name is missing.")
+                                    || issue.equals("Map a resident name or identification number to associate lease records.")
+                                    || issue.equals("Provide or map a resident name or identification number to associate lease records."));
+                }
             }
-            Map<String,String> rowData = normalizeRecord(raw, mapping);
-            boolean propertyMappedForCreation = mapping.containsKey("property_name") || mapping.containsKey("property_code") || mapping.containsKey("property_type");
-            if (propertyMappedForCreation && request.matchedPropertyId() == null && request.matchedUnitId() == null && rowData.getOrDefault("property_name","").isBlank()) blockingIssues.add("Property name is required when creating a property.");
-            boolean unitMapped = mapping.containsKey("unit_number") || mapping.containsKey("unit_type") || mapping.containsKey("floor") || mapping.containsKey("monthly_rent") || mapping.containsKey("deposit_amount");
-            if (unitMapped && request.matchedUnitId() == null && rowData.getOrDefault("monthly_rent","").isBlank()) blockingIssues.add("Monthly rent is required when creating a new unit.");
-            boolean residentMapped = mapping.containsKey("resident_name") || mapping.containsKey("identification_type") || mapping.containsKey("identification_number") || mapping.containsKey("phone_number") || mapping.containsKey("email");
-            if (residentMapped && request.matchedResidentId() == null) {
-                if (rowData.getOrDefault("resident_name","").isBlank()) blockingIssues.add("Resident full name is required when creating a resident.");
-                if (rowData.getOrDefault("identification_type","").isBlank()) blockingIssues.add("Identification type must be NATIONAL_ID or PASSPORT.");
-                if (rowData.getOrDefault("identification_number","").isBlank()) blockingIssues.add("Identification number is required when creating a resident.");
-                if (rowData.getOrDefault("phone_number","").isBlank()) blockingIssues.add("Phone number is required when creating a resident.");
+
+            /*
+             * Determine the entity groups represented by this row.
+             * Mapping and manually edited values are both considered.
+             */
+            boolean propertyMappedForCreation =
+                    mapping.containsKey("property_name")
+                            || mapping.containsKey("property_code")
+                            || mapping.containsKey("property_type")
+                            || !clean(rowData.get("property_name")).isBlank()
+                            || !clean(rowData.get("property_code")).isBlank()
+                            || !clean(rowData.get("property_type")).isBlank();
+
+            boolean unitMapped =
+                    mapping.containsKey("unit_number")
+                            || mapping.containsKey("unit_type")
+                            || mapping.containsKey("floor")
+                            || mapping.containsKey("monthly_rent")
+                            || mapping.containsKey("deposit_amount")
+                            || !clean(rowData.get("unit_number")).isBlank()
+                            || !clean(rowData.get("unit_type")).isBlank()
+                            || !clean(rowData.get("floor")).isBlank()
+                            || !clean(rowData.get("monthly_rent")).isBlank()
+                            || !clean(rowData.get("deposit_amount")).isBlank();
+
+            boolean residentMapped =
+                    mapping.containsKey("resident_name")
+                            || mapping.containsKey("identification_type")
+                            || mapping.containsKey("identification_number")
+                            || mapping.containsKey("phone_number")
+                            || mapping.containsKey("email")
+                            || !clean(rowData.get("resident_name")).isBlank()
+                            || !clean(rowData.get("identification_type")).isBlank()
+                            || !clean(rowData.get("identification_number")).isBlank()
+                            || !clean(rowData.get("phone_number")).isBlank()
+                            || !clean(rowData.get("email")).isBlank();
+
+            /*
+             * Additional CREATE validations.
+             */
+            if (decision == TenantPortfolioImportRow.RowDecision.CREATE) {
+
+                if (propertyMappedForCreation
+                        && clean(rowData.get("property_name")).isBlank()
+                        && clean(rowData.get("property_code")).isBlank()) {
+
+                    blockingIssues.add(
+                            "Property name or property code is required when creating a property.");
+                }
+
+                if (unitMapped
+                        && clean(rowData.get("unit_number")).isBlank()) {
+
+                    blockingIssues.add(
+                            "Unit number is required when creating a unit.");
+                }
+
+                if (unitMapped
+                        && clean(rowData.get("monthly_rent")).isBlank()) {
+
+                    blockingIssues.add(
+                            "Monthly rent is required when creating a new unit.");
+                }
+
+                if (residentMapped) {
+
+                    if (clean(rowData.get("resident_name")).isBlank()) {
+                        blockingIssues.add(
+                                "Resident full name is required when creating a resident.");
+                    }
+
+                    if (clean(rowData.get("identification_type")).isBlank()) {
+                        blockingIssues.add(
+                                "Identification type must be NATIONAL_ID or PASSPORT.");
+                    }
+
+                    if (clean(rowData.get("identification_number")).isBlank()) {
+                        blockingIssues.add(
+                                "Identification number is required when creating a resident.");
+                    }
+
+                    if (clean(rowData.get("phone_number")).isBlank()) {
+                        blockingIssues.add(
+                                "Phone number is required when creating a resident.");
+                    }
+                }
             }
+
             validationIssues = new ArrayList<>(blockingIssues);
-            analyseMatches(row, normalizeRecord(raw, mapping), session.getOwner().getId(), validationIssues);
-            row.setNormalizedDataJson(objectMapper.writeValueAsString(normalizeRecord(raw, mapping)));
-            row.setIssuesJson(objectMapper.writeValueAsString(validationIssues));
-        } catch (Exception ex) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to validate this import row: " + ex.getMessage()); }
-        if ((decision == TenantPortfolioImportRow.RowDecision.CREATE || decision == TenantPortfolioImportRow.RowDecision.MERGE) && !blockingIssues.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Resolve the row validation errors before accepting this decision: " + String.join("; ", blockingIssues));
-        if (decision == TenantPortfolioImportRow.RowDecision.MERGE && request.matchedPropertyId() == null && request.matchedUnitId() == null && request.matchedResidentId() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select at least one existing property, unit or resident to merge.");
-        if (decision == TenantPortfolioImportRow.RowDecision.CREATE && (row.getMatchedPropertyId() != null || row.getMatchedUnitId() != null || row.getMatchedResidentId() != null)) throw new ResponseStatusException(HttpStatus.CONFLICT, "An exact existing record match was detected. Choose MERGE or SKIP.");
+
+            /*
+             * Detect exact and possible existing records using edited values.
+             */
+            analyseMatches(
+                    row,
+                    rowData,
+                    owner.getId(),
+                    validationIssues);
+
+            /*
+             * Persist normalized data without rebuilding it from raw spreadsheet data.
+             */
+            row.setNormalizedDataJson(
+                    objectMapper.writeValueAsString(rowData));
+
+            row.setIssuesJson(
+                    objectMapper.writeValueAsString(validationIssues));
+
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unable to validate this import row: " + ex.getMessage());
+        }
+
+        /*
+         * CREATE and MERGE must not proceed with blocking validation errors.
+         */
+        if ((decision == TenantPortfolioImportRow.RowDecision.CREATE
+                || decision == TenantPortfolioImportRow.RowDecision.MERGE)
+                && !blockingIssues.isEmpty()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Resolve the row validation errors before accepting this decision: "
+                            + String.join("; ", blockingIssues));
+        }
+
+        /*
+         * MERGE must specify at least one existing record.
+         */
+        if (decision == TenantPortfolioImportRow.RowDecision.MERGE
+                && request.matchedPropertyId() == null
+                && request.matchedUnitId() == null
+                && request.matchedResidentId() == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Select at least one existing property, unit or resident to merge.");
+        }
+
+        /*
+         * CREATE must not duplicate an exact existing match.
+         */
+        if (decision == TenantPortfolioImportRow.RowDecision.CREATE
+                && (row.getMatchedPropertyId() != null
+                || row.getMatchedUnitId() != null
+                || row.getMatchedResidentId() != null)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "An exact existing record match was detected. Choose MERGE or SKIP.");
+        }
+
+        /*
+         * Validate explicitly selected MERGE records against the owner.
+         */
         if (decision == TenantPortfolioImportRow.RowDecision.MERGE) {
+
             Long propertyId = request.matchedPropertyId();
             Long unitId = request.matchedUnitId();
             Long residentId = request.matchedResidentId();
+
             TenantProperty property = null;
-            if (propertyId != null) property = propertyRepository.findByIdAndOwner_Id(propertyId, session.getOwner().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected property is not in your portfolio."));
-            if (unitId != null) {
-                TenantUnit unit = unitRepository.findById(unitId).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected unit was not found."));
-                if (property == null || !unit.getProperty().getId().equals(property.getId()) || !unit.getProperty().getOwner().getId().equals(session.getOwner().getId())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The selected unit must belong to the selected property in your portfolio.");
+            TenantUnit unit = null;
+
+            if (propertyId != null) {
+
+                property = propertyRepository
+                        .findByIdAndOwner_Id(propertyId, owner.getId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Selected property is not in your portfolio."));
             }
-            if (residentId != null) residentRepository.findByIdAndOwner_Id(residentId, session.getOwner().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected resident is not in your portfolio."));
-            row.setMatchedPropertyId(propertyId); row.setMatchedUnitId(unitId); row.setMatchedResidentId(residentId);
+
+            if (unitId != null) {
+
+                unit = unitRepository.findById(unitId)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Selected unit was not found."));
+
+                if (unit.getProperty() == null
+                        || unit.getProperty().getOwner() == null
+                        || !unit.getProperty().getOwner().getId().equals(owner.getId())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Selected unit is not in your portfolio.");
+                }
+
+                if (property != null
+                        && !unit.getProperty().getId().equals(property.getId())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "The selected unit does not belong to the selected property.");
+                }
+
+                // The selected unit determines its parent property.
+                property = unit.getProperty();
+                propertyId = property.getId();
+            }
+
+            if (residentId != null) {
+
+                residentRepository.findByIdAndOwner_Id(residentId, owner.getId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Selected resident is not in your portfolio."));
+            }
+
+            row.setMatchedPropertyId(propertyId);
+            row.setMatchedUnitId(unitId);
+            row.setMatchedResidentId(residentId);
         }
+
+        /*
+         * Apply the requested row decision.
+         */
         row.setRowDecision(decision);
-        if (decision == TenantPortfolioImportRow.RowDecision.SKIP) row.setStatus(TenantPortfolioImportRow.RowStatus.SKIPPED);
-        else if (decision == TenantPortfolioImportRow.RowDecision.REVIEW) row.setStatus(TenantPortfolioImportRow.RowStatus.WARNING);
-        else row.setStatus(TenantPortfolioImportRow.RowStatus.VALID);
+
+        switch (decision) {
+
+            case SKIP:
+                row.setMatchedPropertyId(null);
+                row.setMatchedUnitId(null);
+                row.setMatchedResidentId(null);
+                row.setMatchedLeaseId(null);
+                row.setStatus(TenantPortfolioImportRow.RowStatus.SKIPPED);
+                break;
+
+            case REVIEW:
+                row.setStatus(TenantPortfolioImportRow.RowStatus.WARNING);
+                break;
+
+            case CREATE:
+            case MERGE:
+                row.setStatus(TenantPortfolioImportRow.RowStatus.VALID);
+                break;
+
+            default:
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Unsupported import row decision.");
+        }
+
         row = rowRepository.save(row);
-        List<TenantPortfolioImportRow> rows = rowRepository.findByPortfolioImport_IdOrderByRowNumberAsc(session.getId());
-        session.setValidRows((int) rows.stream().filter(r -> r.getStatus() == TenantPortfolioImportRow.RowStatus.VALID).count());
-        session.setWarningRows((int) rows.stream().filter(r -> r.getStatus() == TenantPortfolioImportRow.RowStatus.WARNING || r.getStatus() == TenantPortfolioImportRow.RowStatus.ERROR).count());
-        session.setErrorRows((int) rows.stream().filter(r -> r.getStatus() == TenantPortfolioImportRow.RowStatus.ERROR).count());
-        importRepository.save(session);
-        return new com.example.Credit.management.DTO.TenantPortfolioImportRowResponse(row.getId(), row.getRowNumber(), row.getRawDataJson(), row.getNormalizedDataJson(), row.getStatus(), row.getRowDecision(), row.getIssuesJson(), row.getMatchedPropertyId(), row.getMatchedUnitId(), row.getMatchedResidentId(), row.getMatchedLeaseId(), row.getCreatedPropertyId(), row.getCreatedUnitId(), row.getCreatedResidentId(), row.getCreatedLeaseId());
+
+        refreshImportCounts(session);
+
+        return toRowResponse(row);
     }
+
+
+    @Transactional
+    public com.example.Credit.management.DTO.TenantPortfolioImportRowResponse updateRowData(
+            String email,
+            Long importId,
+            Long rowId,
+            com.example.Credit.management.DTO.TenantPortfolioImportRowDataRequest request) {
+
+        if (request == null || request.data() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Edited row data is required.");
+        }
+
+        User owner = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Authenticated user was not found."));
+
+        TenantPortfolioImport session = importRepository
+                .findByIdAndOwner_IdForUpdate(importId, owner.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Portfolio import was not found."));
+
+        if (session.getStatus() != TenantPortfolioImport.ImportStatus.UPLOADED
+                && session.getStatus() != TenantPortfolioImport.ImportStatus.READY_FOR_REVIEW) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This import no longer allows row editing.");
+        }
+
+        TenantPortfolioImportRow row = rowRepository
+                .findByPortfolioImport_IdOrderByRowNumberAsc(session.getId())
+                .stream()
+                .filter(r -> r.getId().equals(rowId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Import row was not found."));
+
+        if (row.getStatus() == TenantPortfolioImportRow.RowStatus.COMMITTED
+                || row.getStatus() == TenantPortfolioImportRow.RowStatus.SKIPPED
+                || row.getRowDecision() == TenantPortfolioImportRow.RowDecision.SKIP) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Committed or skipped rows cannot be edited.");
+        }
+
+        Set<String> allowedFields = portfolioImportFields();
+
+        try {
+            Map<String, String> normalized = new LinkedHashMap<>();
+
+            if (row.getNormalizedDataJson() != null
+                    && !row.getNormalizedDataJson().isBlank()) {
+                normalized = objectMapper.readValue(
+                        row.getNormalizedDataJson(),
+                        new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+            }
+
+            for (String field : allowedFields) {
+                normalized.putIfAbsent(field, "");
+            }
+
+            for (Map.Entry<String, String> entry : request.data().entrySet()) {
+
+                String field = entry.getKey();
+
+                if (!allowedFields.contains(field)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Unsupported import field: " + field);
+                }
+
+                normalized.put(field, clean(entry.getValue()));
+            }
+
+            Map<String, String> mapping = objectMapper.readValue(
+                    session.getMappingJson(),
+                    new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+
+            Map<String, String> raw = objectMapper.readValue(
+                    row.getRawDataJson(),
+                    new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+
+            /*
+             * Synchronize edited mapped values back to their original spreadsheet
+             * columns. Unmapped edited fields remain safely stored in normalizedDataJson.
+             */
+            for (Map.Entry<String, String> mappingEntry : mapping.entrySet()) {
+
+                String field = mappingEntry.getKey();
+                String header = mappingEntry.getValue();
+
+                if (header != null && normalized.containsKey(field)) {
+                    raw.put(header, clean(normalized.get(field)));
+                }
+            }
+
+            List<String> issues = validateNormalizedData(normalized, mapping.keySet());
+
+            row.setMatchedPropertyId(null);
+            row.setMatchedUnitId(null);
+            row.setMatchedResidentId(null);
+            row.setMatchedLeaseId(null);
+
+            analyseMatches(row, normalized, owner.getId(), issues);
+
+            row.setRawDataJson(objectMapper.writeValueAsString(raw));
+            row.setNormalizedDataJson(objectMapper.writeValueAsString(normalized));
+            row.setIssuesJson(objectMapper.writeValueAsString(issues));
+
+            // Any data edit invalidates the previous decision and requires review.
+            row.setRowDecision(TenantPortfolioImportRow.RowDecision.REVIEW);
+
+            row.setStatus(issues.isEmpty()
+                    ? TenantPortfolioImportRow.RowStatus.VALID
+                    : TenantPortfolioImportRow.RowStatus.WARNING);
+
+            row = rowRepository.save(row);
+
+            refreshImportCounts(session);
+
+            return toRowResponse(row);
+
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unable to save edited import row: " + ex.getMessage());
+        }
+    }
+
+
     @Transactional
     public TenantPortfolioImportResponse approve(String email, Long importId) {
         User owner = userRepository.findByEmail(email).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated user was not found."));
@@ -436,4 +882,261 @@ public class TenantPortfolioImportService {
     private String clean(String value) { return value == null ? "" : value.replace("\0","").trim(); }
     private String sha256(byte[] bytes) throws Exception { byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes); StringBuilder result = new StringBuilder(); for (byte b : digest) result.append(String.format("%02x",b)); return result.toString(); }
     private TenantPortfolioImportResponse toResponse(TenantPortfolioImport s) { return new TenantPortfolioImportResponse(s.getId(),s.getOriginalFilename(),s.getFileType(),s.getStatus(),s.getTotalRows(),s.getValidRows(),s.getWarningRows(),s.getErrorRows(),s.getHeadersJson(),s.getMappingJson(),s.getErrorMessage(),s.getCreatedAt(),s.getApprovedAt(),s.getCompletedAt()); }
+
+    private List<String> validateNormalizedData(
+            Map<String, String> data,
+            Set<String> mappedFields) {
+
+        List<String> issues = new ArrayList<>();
+
+        boolean hasAnyValue = data.values().stream()
+                .anyMatch(value -> !clean(value).isBlank());
+
+        if (!hasAnyValue) {
+            issues.add("No usable values were found in the mapped columns.");
+            return issues;
+        }
+
+        boolean propertyMapped =
+                mappedFields.contains("property_name")
+                        || mappedFields.contains("property_code")
+                        || mappedFields.contains("property_type")
+                        || !clean(data.get("property_name")).isBlank()
+                        || !clean(data.get("property_code")).isBlank()
+                        || !clean(data.get("property_type")).isBlank();
+
+        boolean unitMapped =
+                mappedFields.contains("unit_number")
+                        || mappedFields.contains("unit_type")
+                        || mappedFields.contains("floor")
+                        || mappedFields.contains("monthly_rent")
+                        || mappedFields.contains("deposit_amount")
+                        || !clean(data.get("unit_number")).isBlank()
+                        || !clean(data.get("unit_type")).isBlank()
+                        || !clean(data.get("floor")).isBlank()
+                        || !clean(data.get("monthly_rent")).isBlank()
+                        || !clean(data.get("deposit_amount")).isBlank();
+
+        boolean residentMapped =
+                mappedFields.contains("resident_name")
+                        || mappedFields.contains("identification_type")
+                        || mappedFields.contains("identification_number")
+                        || mappedFields.contains("phone_number")
+                        || mappedFields.contains("email")
+                        || !clean(data.get("resident_name")).isBlank()
+                        || !clean(data.get("identification_type")).isBlank()
+                        || !clean(data.get("identification_number")).isBlank()
+                        || !clean(data.get("phone_number")).isBlank()
+                        || !clean(data.get("email")).isBlank();
+
+        boolean leaseMapped =
+                mappedFields.contains("lease_start_date")
+                        || mappedFields.contains("lease_end_date")
+                        || !clean(data.get("lease_start_date")).isBlank()
+                        || !clean(data.get("lease_end_date")).isBlank();
+
+        String propertyName = clean(data.get("property_name"));
+        String propertyCode = clean(data.get("property_code"));
+
+        if (propertyMapped && propertyName.isBlank() && propertyCode.isBlank()) {
+            issues.add("Provide a property name or property code.");
+        }
+
+        if (unitMapped && clean(data.get("unit_number")).isBlank()) {
+            issues.add("Unit number is missing.");
+        }
+
+        if (unitMapped && !propertyMapped) {
+            issues.add("Provide or map a property name or property code to associate units with a property.");
+        }
+
+        if (residentMapped && clean(data.get("resident_name")).isBlank()) {
+            issues.add("Resident name is missing.");
+        }
+
+        String identificationType = clean(data.get("identification_type"))
+                .toUpperCase(Locale.ROOT);
+
+        if (!identificationType.isBlank()
+                && !identificationType.equals("NATIONAL_ID")
+                && !identificationType.equals("PASSPORT")) {
+            issues.add("Identification type must be NATIONAL_ID or PASSPORT.");
+        }
+
+        if (leaseMapped) {
+
+            String startText = clean(data.get("lease_start_date"));
+            String endText = clean(data.get("lease_end_date"));
+
+            if (startText.isBlank() || endText.isBlank()) {
+                issues.add("Both lease start date and lease end date are required.");
+            } else {
+                try {
+                    java.time.LocalDate startDate = parseImportDate(startText);
+                    java.time.LocalDate endDate = parseImportDate(endText);
+
+                    if (endDate.isBefore(startDate)) {
+                        issues.add("Lease end date cannot be before its start date.");
+                    }
+                } catch (ResponseStatusException ex) {
+                    issues.add("Lease dates must use a supported format: yyyy-MM-dd or dd/MM/yyyy.");
+                }
+            }
+
+            boolean hasResidentIdentifier =
+                    mappedFields.contains("resident_name")
+                            || mappedFields.contains("identification_number")
+                            || !clean(data.get("resident_name")).isBlank()
+                            || !clean(data.get("identification_number")).isBlank();
+
+            if (!hasResidentIdentifier) {
+                issues.add("Provide or map a resident name or identification number to associate lease records.");
+            }
+
+            if (!mappedFields.contains("unit_number")
+                    && clean(data.get("unit_number")).isBlank()) {
+                issues.add("Provide or map a unit number to associate lease records.");
+            }
+        }
+
+        String rent = clean(data.get("monthly_rent"));
+
+        if (!rent.isBlank()) {
+            try {
+                if (new java.math.BigDecimal(rent.replace(",", "")).signum() <= 0) {
+                    issues.add("Monthly rent must be greater than zero.");
+                }
+            } catch (NumberFormatException ex) {
+                issues.add("Monthly rent must be a valid number.");
+            }
+        }
+
+        String deposit = clean(data.get("deposit_amount"));
+
+        if (!deposit.isBlank()) {
+            try {
+                if (new java.math.BigDecimal(deposit.replace(",", "")).signum() < 0) {
+                    issues.add("Deposit amount cannot be negative.");
+                }
+            } catch (NumberFormatException ex) {
+                issues.add("Deposit amount must be a valid number.");
+            }
+        }
+
+        String email = clean(data.get("email"));
+
+        if (!email.isBlank()
+                && !email.matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+            issues.add("Email address is not valid.");
+        }
+
+        String phone = clean(data.get("phone_number"));
+
+        if (!phone.isBlank()
+                && !phone.matches("^(?:0[17][0-9]{8}|254[17][0-9]{8}|[+]254[17][0-9]{8})$")) {
+            issues.add("Phone number must be a valid Kenyan mobile number, e.g. 0712345678 or +254712345678.");
+        }
+
+        String dueDay = clean(data.get("rent_due_day"));
+
+        if (!dueDay.isBlank()) {
+            try {
+                int day = Integer.parseInt(dueDay);
+
+                if (day < 1 || day > 28) {
+                    issues.add("Rent due day must be between 1 and 28.");
+                }
+            } catch (NumberFormatException ex) {
+                issues.add("Rent due day must be a whole number.");
+            }
+        }
+
+        String propertyType = clean(data.get("property_type"));
+
+        if (!propertyType.isBlank()) {
+            try {
+                TenantProperty.PropertyType.valueOf(
+                        propertyType.toUpperCase(Locale.ROOT)
+                                .replace(" ", "_")
+                                .replace("-", "_"));
+            } catch (IllegalArgumentException ex) {
+                issues.add("Property type must be RESIDENTIAL, COMMERCIAL, MIXED_USE or OTHER.");
+            }
+        }
+
+        return issues;
+    }
+
+
+    private Set<String> portfolioImportFields() {
+        return Set.of(
+                "property_code",
+                "property_name",
+                "property_type",
+                "county",
+                "town",
+                "address",
+                "unit_number",
+                "floor",
+                "unit_type",
+                "monthly_rent",
+                "deposit_amount",
+                "resident_name",
+                "identification_type",
+                "identification_number",
+                "phone_number",
+                "email",
+                "lease_start_date",
+                "lease_end_date",
+                "rent_due_day"
+        );
+    }
+
+    private void refreshImportCounts(TenantPortfolioImport session) {
+
+        List<TenantPortfolioImportRow> rows =
+                rowRepository.findByPortfolioImport_IdOrderByRowNumberAsc(session.getId());
+
+        int valid = (int) rows.stream()
+                .filter(row -> row.getStatus() == TenantPortfolioImportRow.RowStatus.VALID)
+                .count();
+
+        int warnings = (int) rows.stream()
+                .filter(row -> row.getStatus() == TenantPortfolioImportRow.RowStatus.WARNING)
+                .count();
+
+        int errors = (int) rows.stream()
+                .filter(row -> row.getStatus() == TenantPortfolioImportRow.RowStatus.ERROR)
+                .count();
+
+        session.setTotalRows(rows.size());
+        session.setValidRows(valid);
+        session.setWarningRows(warnings);
+        session.setErrorRows(errors);
+
+        importRepository.save(session);
+    }
+
+    private com.example.Credit.management.DTO.TenantPortfolioImportRowResponse toRowResponse(
+            TenantPortfolioImportRow row) {
+
+        return new com.example.Credit.management.DTO.TenantPortfolioImportRowResponse(
+                row.getId(),
+                row.getRowNumber(),
+                row.getRawDataJson(),
+                row.getNormalizedDataJson(),
+                row.getStatus(),
+                row.getRowDecision(),
+                row.getIssuesJson(),
+                row.getMatchedPropertyId(),
+                row.getMatchedUnitId(),
+                row.getMatchedResidentId(),
+                row.getMatchedLeaseId(),
+                row.getCreatedPropertyId(),
+                row.getCreatedUnitId(),
+                row.getCreatedResidentId(),
+                row.getCreatedLeaseId()
+        );
+    }
+
 }
