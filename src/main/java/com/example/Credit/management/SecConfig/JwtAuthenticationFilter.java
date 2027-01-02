@@ -1,4 +1,3 @@
-
 package com.example.Credit.management.SecConfig;
 
 import com.example.Credit.management.Model.AccountStatus;
@@ -38,8 +37,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String requestPath = request.getServletPath();
 
-        // PUBLIC ENDPOINTS
-        // These must work without an existing login session.
+        /*
+         * CORS PREFLIGHT
+         * Allow browser OPTIONS requests to continue without JWT processing.
+         * Spring Security's CORS filter handles the CORS response headers.
+         */
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        /*
+         * PUBLIC ENDPOINTS
+         */
         if (
                 requestPath.startsWith("/api/auth/login") ||
                         requestPath.startsWith("/api/auth/register") ||
@@ -49,9 +59,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         requestPath.startsWith("/api/auth/invitations/complete") ||
                         requestPath.startsWith("/api/auth/forgot-password") ||
                         requestPath.startsWith("/api/auth/verify-account") ||
+
                         // PUBLIC TENANT SELF-ONBOARDING
                         requestPath.equals("/api/tenant/onboarding/invitations/validate") ||
                         requestPath.equals("/api/tenant/onboarding/register") ||
+
                         requestPath.startsWith("/uploads/") ||
                         requestPath.startsWith("/api/accounts/image/")
         ) {
@@ -68,7 +80,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String jwt = authHeader.substring(7);
 
             try {
-
                 if (jwtUtil.validateToken(jwt)) {
 
                     String email = jwtUtil.getEmailFromToken(jwt);
@@ -79,17 +90,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                     /*
                      * Authentication requirements:
-                     *
                      * 1. User must exist.
                      * 2. User must have an assigned role.
                      * 3. User must be approved.
                      * 4. User must have completed registration.
                      *
-                     * Explicit FALSE blocks incomplete staff.
-                     * NULL remains temporarily compatible with
-                     * legacy accounts until database backfill.
+                     * NULL registrationCompleted remains compatible
+                     * with legacy accounts until database backfill.
                      */
-
                     if (
                             user != null &&
                                     user.getRole() != null &&

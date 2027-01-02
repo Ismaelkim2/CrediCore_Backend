@@ -18,8 +18,14 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
+
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns("*")
+                .setAllowedOriginPatterns(
+                        "http://localhost:4200",
+                        "https://creditbank-frontend.onrender.com",
+                        "https://credicore.co.ke",
+                        "https://www.credicore.co.ke"
+                )
                 .withSockJS();
     }
 }
